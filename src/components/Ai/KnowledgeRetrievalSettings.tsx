@@ -84,11 +84,11 @@ export function KnowledgeRetrievalSettings({
   const reranking = usesRerank(value);
   const rerankModels = useQuery({
     queryKey: ['ai', 'models'],
-    queryFn: () => api.get<{ connected: boolean; models: string[]; error?: string }>('/ai/models'),
+    queryFn: () => api.get<{ connected: boolean; models: string[]; provider: string; error?: string }>('/ai/models'),
     enabled: reranking && showModelSelector,
     staleTime: 60000,
   });
-  const modelOptions = [...new Set([value.rerankModel, ...(rerankModels.data?.models || [])])];
+  const modelOptions = rerankModels.data?.provider === 'ollama' ? rerankModels.data.models : [];
   const dirty =
     !!draft && JSON.stringify(draft) !== JSON.stringify(resolveRetrievalSettings(settings));
   const update = (updates: Partial<RetrievalSettings>) => {
@@ -246,10 +246,10 @@ export function KnowledgeRetrievalSettings({
   return (
     <section
       aria-labelledby={`${idPrefix}-heading`}
-      className={wide ? 'grid items-start gap-5 lg:grid-cols-[160px_minmax(0,1fr)]' : 'space-y-4'}
+      className="space-y-4"
     >
-      <h3 id={`${idPrefix}-heading`} className="pt-1 text-xs font-semibold text-slate-700">
-        Retrieval settings
+      <h3 id={`${idPrefix}-heading`} className="sr-only">
+        Cài đặt truy xuất
       </h3>
       <div className="min-w-0 space-y-3">
         {loading && (
@@ -431,10 +431,14 @@ export function KnowledgeRetrievalSettings({
                         <select
                           form={formId}
                           id={`${idPrefix}-rerank-model`}
-                          value={value.rerankModel}
+                          value={modelOptions.includes(value.rerankModel) ? value.rerankModel : ''}
+                          disabled={!modelOptions.length}
                           onChange={(event) => update({ rerankModel: event.target.value })}
                           className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-indigo-400"
                         >
+                          <option value="" disabled>
+                            {rerankModels.isPending ? 'Đang tải model…' : modelOptions.length ? 'Chọn model…' : 'Không có model phù hợp'}
+                          </option>
                           {modelOptions.map((model) => (
                             <option key={model}>{model}</option>
                           ))}
@@ -444,8 +448,8 @@ export function KnowledgeRetrievalSettings({
                             Không tải được danh sách model Ollama.
                           </p>
                         )}
-                        {rerankModels.data?.connected &&
-                          !rerankModels.data.models.includes(value.rerankModel) && (
+                        {rerankModels.data?.connected && rerankModels.data.provider === 'ollama' &&
+                          !modelOptions.includes(value.rerankModel) && (
                             <p role="alert" className="mt-2 text-xs text-amber-700">
                               Model chưa được cài trên Ollama.
                             </p>

@@ -42,4 +42,40 @@ describe('Ollama model choices', () => {
       code: 'EMBEDDING_UNAVAILABLE',
     });
   });
+
+  it('uses the configured Ollama URL for both tags and model details', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ models: [{ name: 'remote-model' }] })))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ capabilities: ['completion'] }))),
+    );
+
+    expect(await listAiModels({ provider: 'ollama', url: 'https://ollama.test' })).toMatchObject({
+      models: ['remote-model'],
+    });
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      'https://ollama.test/api/tags',
+      'https://ollama.test/api/show',
+    ]);
+  });
+
+  it('uses only the model IDs returned by a custom Base URL and clears options on failure', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ id: 'remote-only' }] })))
+        .mockResolvedValueOnce(new Response(null, { status: 502 })),
+    );
+    const options = { provider: 'openai', url: 'https://models.test/v1', apiKey: 'test' };
+
+    expect(await listAiModels(options)).toMatchObject({ connected: true, models: ['remote-only'] });
+    expect(await listAiModels(options)).toMatchObject({ connected: false, models: [] });
+    expect(fetch).toHaveBeenCalledWith(
+      'https://models.test/v1/models',
+      expect.objectContaining({ headers: { Authorization: 'Bearer test' } }),
+    );
+  });
 });

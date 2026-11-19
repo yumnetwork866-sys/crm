@@ -6,6 +6,8 @@ import {
   DEFAULT_EMBEDDING_DIMENSIONS,
   type EmbeddingSettings,
 } from './aiSettings';
+const resolveUrl = (customUrl?: string | null) =>
+  (customUrl?.trim() || process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
 export const EMBEDDING_DIMENSIONS = DEFAULT_EMBEDDING_DIMENSIONS;
 export const getEmbeddingVersion = (settings: EmbeddingSettings) =>
   `${settings.model}|${settings.dimensions}|retrieval-v1`;
@@ -40,7 +42,7 @@ export function normalizeEmbedding(value: unknown, dimensions?: number): number[
 
 async function requestEmbeddings(
   texts: string[],
-  settings: { model: string; dimensions?: number },
+  settings: { model: string; dimensions?: number; ollamaUrl?: string | null },
 ): Promise<number[][]> {
   if (!texts.length) return [];
   if (texts.length > 8)
@@ -52,9 +54,7 @@ async function requestEmbeddings(
     );
   const signal = AbortSignal.timeout(90000);
   try {
-    const res = await fetch(
-      `${(process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '')}/api/embed`,
-      {
+    const res = await fetch(`${resolveUrl(settings.ollamaUrl)}/api/embed`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -115,9 +115,10 @@ export async function embedTexts(
   if (!texts.length) return [];
   return requestEmbeddings(texts, settings || (await getEmbeddingSettings()));
 }
-export async function probeEmbeddingDimensions(model: string) {
+export async function probeEmbeddingDimensions(model: string, customUrl?: string | null) {
   const [vector] = await requestEmbeddings([formatEmbeddingQuery('Knowledge retrieval', model)], {
     model,
+    ollamaUrl: customUrl,
   });
   return vector.length;
 }

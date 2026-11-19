@@ -21,6 +21,9 @@ import {
 
 const config = {
   id: 'default',
+  provider: 'ollama',
+  apiKey: null,
+  ollamaUrl: null,
   model: 'gemma4:latest',
   embeddingModel: 'embeddinggemma:300m',
   embeddingDimensions: 768,
@@ -166,6 +169,25 @@ describe('native AI generation', () => {
     );
     expect(request.messages[0].content).toContain('Required JSON schema:');
     expect(request.messages[0].content).toContain(instructions);
+  });
+  it('asks for Malaysian Malay in a test without changing the conversation used for retrieval', async () => {
+    const messages = [{ sender: 'customer' as const, content: 'Sản phẩm này có sẵn không?' }];
+    const result = await generateNativeAi({ messages, replyLanguage: 'ms-MY' }, 'test');
+    const request = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+    expect(request.messages[0].content).toContain(
+      'Write the answer and all suggestions in Malaysian Malay (Bahasa Melayu, locale ms-MY)',
+    );
+    expect(request.messages[0].content).not.toContain('infer it from the conversation');
+    expect(result.replyLanguage).toBe('ms-MY');
+    expect(JSON.parse(request.messages[1].content).conversation).toEqual(messages);
+    expect(retrieveKnowledge).toHaveBeenCalledWith(messages[0].content);
+  });
+  it('ignores the test language for live replies', async () => {
+    const result = await generateNativeAi({ ...input, replyLanguage: 'ms-MY' }, 'reply');
+    const request = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+    expect(request.messages[0].content).not.toContain('Output language for this test');
+    expect(request.messages[0].content).toContain('infer it from the conversation');
+    expect(result.replyLanguage).toBeUndefined();
   });
   it('uses conversation history for both retrieval and the model on follow-up turns', async () => {
     const messages = [

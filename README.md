@@ -5,8 +5,6 @@
 | `crm-frontend` | `5080` |
 | `crm-backend`  | `5002` |
 
-Cloudflare chuyển `/api`, `/uploads`, `/webhook`, `/webhooks` về backend; còn lại về frontend.
-Cấu hình: [PM2](ecosystem.config.cjs) · [Ingress](deploy/crm-ingress.example.yml) · [Biến môi trường](.env.example).
 
 ## Cài đặt
 
@@ -33,6 +31,7 @@ pm2 save
 | -------------------------- | ------------------------------------------------------------------------- |
 | Dev qua domain, port 5080  | `npm run dev`                                                             |
 | Dev localhost, port 5174   | `npm run frontend:dev`                                                    |
+| Chạy backend trực tiếp     | `npm run server`                                                          |
 | Build và cập nhật frontend | `npm run frontend:build`                                                  |
 | Restart backend            | `pm2 restart crm-backend`                                                 |
 | Cập nhật env backend       | `pm2 startOrRestart ecosystem.config.cjs --only crm-backend --update-env` |
@@ -40,5 +39,4 @@ pm2 save
 | Xem log                    | `npm run logs` hoặc `npm run logs:details`                                |
 | Kiểm tra code              | `npm run check`                                                           |
 
-Healthcheck: `/api/health`. Xác minh Meta: `/meta-verification`.
 

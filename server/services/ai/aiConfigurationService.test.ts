@@ -20,6 +20,9 @@ import { saveAiConfiguration } from './aiConfigurationService';
 import { defaultRetrievalSettings } from '../../../shared/knowledgeRetrievalSettings';
 const config = {
   id: 'default',
+  provider: 'ollama',
+  apiKey: null,
+  ollamaUrl: null,
   model: 'chat',
   embeddingModel: 'embed-a',
   embeddingDimensions: 768,

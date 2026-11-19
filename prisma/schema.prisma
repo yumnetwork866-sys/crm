@@ -296,6 +296,9 @@ model IntegrationSetting {
 
 model AiConfiguration {
   id                 String   @id @default("default")
+  provider           String   @default("ollama")
+  apiKey             String?
+  ollamaUrl          String?
   model              String   @default("gemma4:latest")
   embeddingModel     String   @default("embeddinggemma:300m")
   embeddingDimensions Int     @default(768)

@@ -595,6 +595,7 @@ export function KnowledgeLibrary({
               disabled={
                 busy || ['pending', 'indexing'].includes(menu.document.embeddingStatus || '')
               }
+              title="Chia lại tài liệu và thay các chunk hiện có"
               onClick={() => {
                 onReindex(menu.document.id);
                 setMenu(null);

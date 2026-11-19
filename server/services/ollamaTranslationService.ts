@@ -1,3 +1,5 @@
+import { getOllamaUrl } from './ai/aiSettings';
+
 const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
 const DEFAULT_TRANSLATION_MODEL = 'translategemma:12b';
 const DEFAULT_TRANSLATION_TIMEOUT_MS = 90_000;
@@ -59,7 +61,7 @@ export async function translateWithOllama(input: {
   const targetName = TARGET_LANGUAGES[targetLanguage];
   if (!targetName) throw new Error('Ngôn ngữ đích chưa được hỗ trợ.');
 
-  const baseUrl = (process.env.OLLAMA_URL || DEFAULT_OLLAMA_URL).replace(/\/+$/, '');
+  const baseUrl = await getOllamaUrl();
   const model = process.env.OLLAMA_TRANSLATION_MODEL?.trim() || DEFAULT_TRANSLATION_MODEL;
   const timeoutMs = readPositiveInteger(
     process.env.OLLAMA_TRANSLATION_TIMEOUT_MS,

@@ -13,6 +13,12 @@ import {
   listAiModels,
   clearAiCache,
 } from '../services/ai/nativeAiService';
+import { testAiConnection, testOllamaConnection } from '../services/ai/ollamaModels';
+import {
+  getEffectiveOllamaUrl,
+  getEffectiveBaseUrl,
+  maskApiKey,
+} from '../services/ai/aiSettings';
 import {
   AiFailure,
   aiConfigSchema,
@@ -20,6 +26,7 @@ import {
   autoReplyPhonesConfigSchema,
   ragConfigSchema,
   generationInputSchema,
+  aiTestInputSchema,
   knowledgeSchema,
   retrievalSettingsSchema,
   splitKnowledge,
@@ -58,6 +65,10 @@ router.get('/configuration', async (_req, res) => {
     const config = await getAiConfig();
     return res.json({
       ...config,
+      apiKey: maskApiKey(config.apiKey),
+      hasApiKey: Boolean(config.apiKey),
+      effectiveOllamaUrl: getEffectiveOllamaUrl(config.ollamaUrl),
+      effectiveBaseUrl: getEffectiveBaseUrl(config.provider, config.ollamaUrl),
       systemPrompt: buildAiSystemPrompt(config),
     });
   } catch (error) {
@@ -161,7 +172,31 @@ router.put('/retrieval-settings', requirePermission(Permission.AI_MANAGE), async
     return failure(res, error);
   }
 });
-router.get('/models', async (_req, res) => res.json(await listAiModels()));
+router.get('/models', async (_req, res) => {
+  try {
+    const config = await getAiConfig();
+    const provider = config.provider || 'ollama';
+    const url = getEffectiveBaseUrl(provider, config.ollamaUrl);
+    return res.json({ ...await listAiModels({ provider, url, apiKey: config.apiKey }), provider });
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+router.post('/test-connection', requirePermission(Permission.AI_MANAGE), async (req, res) => {
+  try {
+    const url = typeof req.body?.url === 'string' ? req.body.url : null;
+    const provider = typeof req.body?.provider === 'string' ? req.body.provider : 'ollama';
+    let apiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : null;
+    if (apiKey && apiKey.includes('••••')) {
+      const current = await getAiConfig().catch(() => null);
+      apiKey = current?.apiKey || null;
+    }
+    const result = await testAiConnection({ provider, url, apiKey });
+    return res.json(result);
+  } catch (error) {
+    return failure(res, error);
+  }
+});
 router.get('/knowledge', async (_req, res) => {
   try {
     const documents = await prisma.aiKnowledgeDocument.findMany({
@@ -360,7 +395,10 @@ router.post(
   requirePermission(Permission.AI_MANAGE),
   rateLimit({ windowMs: 60000, limit: 12, standardHeaders: true, legacyHeaders: false }),
   async (req, res) => {
-    const parsed = generationInputSchema.safeParse(req.body);
+    const parsed = aiTestInputSchema.safeParse(req.body);
+    if (!parsed.success && parsed.error.issues.some((issue) => issue.path[0] === 'replyLanguage')) {
+      return res.status(400).json({ error: 'Ngôn ngữ trả lời không hợp lệ.' });
+    }
     if (
       !parsed.success ||
       !parsed.data.messages?.some(

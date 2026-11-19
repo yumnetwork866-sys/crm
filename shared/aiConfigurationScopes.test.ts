@@ -3,6 +3,9 @@ import { mergeConfigurationDraft, pickConfigurationScope } from './aiConfigurati
 import { defaultRetrievalSettings } from './knowledgeRetrievalSettings';
 
 const saved = {
+  provider: 'ollama',
+  apiKey: null,
+  ollamaUrl: null,
   model: 'chat',
   suggestionsEnabled: true,
   autoReplyEnabled: false,
@@ -16,6 +19,9 @@ const saved = {
 describe('assistant and RAG configuration drafts', () => {
   it('only includes fields owned by the scope in its save payload', () => {
     expect(pickConfigurationScope(saved, 'assistant')).toEqual({
+      provider: 'ollama',
+      apiKey: null,
+      ollamaUrl: null,
       model: 'chat',
       suggestionsEnabled: true,
       autoReplyEnabled: false,

@@ -13,11 +13,17 @@ export async function saveAiConfiguration(input: Partial<z.infer<typeof aiConfig
   if (retrievalSettings)
     await validateRerankSettings(
       resolveRetrievalSettings(retrievalSettings, current.retrievalSettings),
+      input.ollamaUrl !== undefined ? input.ollamaUrl : undefined,
     );
   let dimensions = current.embeddingDimensions;
   if (input.embeddingModel && input.embeddingModel !== current.embeddingModel) {
-    await requireInstalledEmbeddingModel(input.embeddingModel);
-    dimensions = await probeEmbeddingDimensions(input.embeddingModel);
+    if (input.ollamaUrl !== undefined) {
+      await requireInstalledEmbeddingModel(input.embeddingModel, input.ollamaUrl);
+      dimensions = await probeEmbeddingDimensions(input.embeddingModel, input.ollamaUrl);
+    } else {
+      await requireInstalledEmbeddingModel(input.embeddingModel);
+      dimensions = await probeEmbeddingDimensions(input.embeddingModel);
+    }
   }
   return prisma.$transaction(async (tx) => {
     const previous = await tx.aiConfiguration.findUniqueOrThrow({ where: { id: 'default' } });
@@ -29,10 +35,15 @@ export async function saveAiConfiguration(input: Partial<z.infer<typeof aiConfig
         400,
       );
     }
+    const apiKeyToSave =
+      settings.apiKey && settings.apiKey.includes('••••')
+        ? previous.apiKey
+        : settings.apiKey;
     const config = await tx.aiConfiguration.update({
       where: { id: 'default' },
       data: {
         ...settings,
+        ...(settings.apiKey !== undefined ? { apiKey: apiKeyToSave } : {}),
         ...(input.ragEnabled === false ? { autoReplyEnabled: false } : {}),
         ...(retrievalSettings
           ? {

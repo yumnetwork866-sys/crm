@@ -28,7 +28,7 @@ export async function reindexKnowledgeDocument(id: string, request: KnowledgeRei
       new AiFailure(
         'KNOWLEDGE_CHANGED',
         'knowledge',
-        'Tài liệu đã thay đổi. Đóng hộp Reindex và mở lại để xem dữ liệu mới nhất.',
+        'Tài liệu vừa thay đổi. Bấm Reindex để thử lại với dữ liệu mới nhất.',
         409,
       );
     if (

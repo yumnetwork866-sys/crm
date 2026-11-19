@@ -2,12 +2,13 @@ import { z } from 'zod';
 import { AiFailure } from './contracts';
 import type { KnowledgeSource } from './knowledgeRetrieval';
 import { listAiModels } from './ollamaModels';
+import { getOllamaUrl } from './aiSettings';
 import { usesRerank, type RetrievalSettings } from '../../../shared/knowledgeRetrievalSettings';
 import type { AiTraceObserver } from '../../../shared/aiTrace';
 
-export async function validateRerankSettings(settings: RetrievalSettings) {
+export async function validateRerankSettings(settings: RetrievalSettings, customUrl?: string | null) {
   if (!usesRerank(settings)) return;
-  const available = await listAiModels();
+  const available = await listAiModels(customUrl);
   if (!available.connected || !available.models.includes(settings.rerankModel)) {
     throw new AiFailure(
       'RERANK_MODEL_UNAVAILABLE',
@@ -110,9 +111,8 @@ export async function rerankKnowledge(
     .strict();
   const signal = AbortSignal.timeout(Math.min(timeoutMs, 45000));
   try {
-    const response = await fetch(
-      `${(process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '')}/api/chat`,
-      {
+    const url = await getOllamaUrl();
+    const response = await fetch(`${url}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal,

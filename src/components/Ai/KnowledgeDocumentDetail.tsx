@@ -121,6 +121,7 @@ export function KnowledgeDocumentDetail({
                 <button
                   type="button"
                   disabled={busy}
+                  title="Chia lại tài liệu và thay các chunk hiện có"
                   onClick={() => onReindex(id)}
                   className={button}
                 >

@@ -1,5 +1,6 @@
 import { ApiError, clearLegacyStoredTokens } from '../../utils/apiClient';
 import type { AiTestEvent, AiTraceStep } from '../../../shared/aiTrace';
+import type { AiTestLanguage } from '../../../shared/aiTestLanguage';
 
 /** Lines may cross network chunks, including in the middle of a UTF-8 character. */
 export async function readAiTestStream(
@@ -41,6 +42,7 @@ export async function streamTestAi(
   messages: { sender: string; content: string }[],
   signal: AbortSignal,
   onStep: (step: AiTraceStep) => void,
+  replyLanguage?: AiTestLanguage,
 ) {
   const token =
     localStorage.getItem('yumnetwork_crm_jwt_token') || localStorage.getItem('vietcrm_jwt_token');
@@ -53,7 +55,7 @@ export async function streamTestAi(
       Accept: 'application/x-ndjson',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify({ messages, replyLanguage }),
   });
   if (response.status === 401) clearLegacyStoredTokens();
   if (!response.ok) {

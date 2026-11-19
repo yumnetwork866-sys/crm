@@ -5,11 +5,21 @@ import { describe, expect, it } from 'vitest';
 import { KnowledgeRetrievalSettings } from './KnowledgeRetrievalSettings';
 import { defaultRetrievalSettings } from '../../../shared/knowledgeRetrievalSettings';
 
-function renderSettings(props: Parameters<typeof KnowledgeRetrievalSettings>[0] = {}) {
+function renderSettings(
+  props: Parameters<typeof KnowledgeRetrievalSettings>[0] = {},
+  availableModels?: string[],
+) {
+  const client = new QueryClient();
+  if (availableModels)
+    client.setQueryData(['ai', 'models'], {
+      connected: true,
+      models: availableModels,
+      provider: 'ollama',
+    });
   const html = renderToStaticMarkup(
     createElement(
       QueryClientProvider,
-      { client: new QueryClient() },
+      { client },
       createElement(KnowledgeRetrievalSettings, props),
     ),
   );
@@ -37,19 +47,30 @@ describe('retrieval settings availability', () => {
   it.each(['keyword', 'vector', 'hybrid'] as const)(
     'shows the configured rerank model for %s search',
     (mode) => {
-      const { html } = renderSettings({
-        settings: {
-          ...defaultRetrievalSettings,
-          mode,
-          rerankEnabled: true,
-          hybridStrategy: 'rrf',
+      const { html } = renderSettings(
+        {
+          settings: {
+            ...defaultRetrievalSettings,
+            mode,
+            rerankEnabled: true,
+            hybridStrategy: 'rrf',
+          },
         },
-      });
+        ['qwen3:4b'],
+      );
       expect(html).toContain('qwen3:4b');
       expect(html).toContain('Ngưỡng điểm rerank');
       expect(html).not.toContain('Chưa kết nối model rerank');
     },
   );
+  it('only offers models reported by the configured server', () => {
+    const { html } = renderSettings(
+      { settings: { ...defaultRetrievalSettings, rerankEnabled: true } },
+      ['remote-model'],
+    );
+    expect(html).toContain('remote-model');
+    expect(html).not.toContain('qwen3:4b');
+  });
   it.each([
     ['vector', 'Vector Search', 2],
     ['keyword', 'Full-Text Search', 1],

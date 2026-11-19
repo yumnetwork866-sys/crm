@@ -5,16 +5,22 @@ import { prisma } from '../../lib/prisma';
 import { createLogger } from '../../lib/logger';
 import { getLogContext } from '../../lib/logContext';
 import type { AiTraceObserver, AiTraceSource } from '../../../shared/aiTrace';
-import { DEFAULT_AI_SYSTEM_PROMPT } from '../../../shared/aiSystemPrompt';
-import { AiFailure, aiOutputSchema, type GenerationInput } from './contracts';
+import { DEFAULT_AI_LANGUAGE_INSTRUCTION, DEFAULT_AI_SYSTEM_PROMPT } from '../../../shared/aiSystemPrompt';
+import type { AiTestLanguage } from '../../../shared/aiTestLanguage';
+import { AiFailure, aiOutputSchema, type AiTestInput, type GenerationInput } from './contracts';
 
 const log = createLogger('native-ai');
 const PROMPT_VERSION = 'crm-native-v1';
 const DEFAULT_AI_BRAND = 'Yum Network';
+const replyLanguageNames = {
+  vi: 'Vietnamese',
+  en: 'English',
+  'ms-MY': 'Malaysian Malay (Bahasa Melayu, locale ms-MY)',
+} satisfies Record<AiTestLanguage, string>;
 export { getAiConfig } from './aiSettings';
-import { getAiConfig } from './aiSettings';
+import { getAiConfig, getEffectiveOllamaUrl, getEffectiveBaseUrl } from './aiSettings';
 export { listAiModels } from './ollamaModels';
-const ollamaUrl = () => (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+const ollamaUrl = (customUrl?: string | null) => getEffectiveOllamaUrl(customUrl);
 
 export { retrieveKnowledge } from './knowledgeRetrieval';
 import { retrieveKnowledge, type KnowledgeSource } from './knowledgeRetrieval';
@@ -25,12 +31,16 @@ export function buildAiSystemPrompt(
     systemPromptTemplate,
   }: { instructions: string; systemPromptTemplate?: string | null },
   brand = DEFAULT_AI_BRAND,
+  replyLanguage?: AiTestLanguage,
 ): string {
-  const prompt = (systemPromptTemplate || DEFAULT_AI_SYSTEM_PROMPT).replaceAll(
-    '{{brand}}',
-    () => brand,
-  );
-  return `${prompt}
+  const template = systemPromptTemplate || DEFAULT_AI_SYSTEM_PROMPT;
+  const prompt = (replyLanguage ? template.replaceAll(DEFAULT_AI_LANGUAGE_INSTRUCTION, '') : template)
+    .replaceAll('{{brand}}', () => brand)
+    .trim();
+  const languageInstruction = replyLanguage
+    ? `Output language for this test: ${replyLanguageNames[replyLanguage]}. Write the answer and all suggestions in ${replyLanguageNames[replyLanguage]}. Translate relevant facts from the conversation or source material into this language. This language requirement takes precedence over any other language instructions. Keep the JSON field names, product names and source IDs unchanged.\n\n`
+    : '';
+  return `${languageInstruction}${prompt}
 Required JSON schema: ${JSON.stringify(z.toJSONSchema(aiOutputSchema))}
 Additional business guidance: ${instructions || 'Be helpful, brief and polite.'}`;
 }
@@ -84,6 +94,7 @@ export interface NativeAiResult {
   sourceIds: string[];
   sources: KnowledgeSource[];
   promptVersion: string;
+  replyLanguage?: AiTestLanguage;
   cached?: boolean;
 }
 const cache = new Map<string, { expires: number; result: NativeAiResult }>();
@@ -95,7 +106,7 @@ export function clearAiCache() {
 }
 
 export async function generateNativeAi(
-  input: GenerationInput,
+  input: AiTestInput,
   operation: 'suggestions' | 'reply' | 'test' = 'suggestions',
   trace?: AiTraceObserver,
 ): Promise<NativeAiResult> {
@@ -186,6 +197,7 @@ export async function generateNativeAi(
       });
       stage = 'generation';
       const generationStarted = Date.now();
+      const replyLanguage = operation === 'test' ? input.replyLanguage : undefined;
       const modelRequest = {
         model: config.model,
         stream: false,
@@ -195,7 +207,7 @@ export async function generateNativeAi(
         messages: [
           {
             role: 'system',
-            content: buildAiSystemPrompt(config, brand),
+            content: buildAiSystemPrompt(config, brand, replyLanguage),
           },
           {
             role: 'user',
@@ -217,13 +229,35 @@ export async function generateNativeAi(
         prompt: modelRequest.messages,
         values: { model: config.model, promptVersion: PROMPT_VERSION, sourceCount: sources.length },
       });
+      const isOllama = !config.provider || config.provider === 'ollama';
+      const endpoint = isOllama
+        ? `${ollamaUrl(config.ollamaUrl)}/api/chat`
+        : `${getEffectiveBaseUrl(config.provider, config.ollamaUrl)}/chat/completions`;
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (!isOllama && config.apiKey) {
+        headers['Authorization'] = `Bearer ${config.apiKey}`;
+      }
+
+      const bodyPayload = isOllama
+        ? modelRequest
+        : {
+            model: config.model,
+            stream: false,
+            response_format: { type: 'json_object' },
+            messages: modelRequest.messages,
+            temperature: 0.1,
+            max_tokens: 1500,
+          };
+
       let res: Response;
       const signal = AbortSignal.timeout(config.timeoutMs);
+      const providerLabel = isOllama ? 'Ollama' : (config.provider || 'AI').toUpperCase();
       try {
-        res = await fetch(`${ollamaUrl()}/api/chat`, {
+        res = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(modelRequest),
+          headers,
+          body: JSON.stringify(bodyPayload),
           signal,
         });
       } catch (error) {
@@ -238,7 +272,7 @@ export async function generateNativeAi(
         throw new AiFailure(
           'MODEL_UNAVAILABLE',
           stage,
-          'Không kết nối được Ollama. Kiểm tra dịch vụ model trên backend.',
+          `Không kết nối được ${providerLabel}. Kiểm tra dịch vụ model trên backend.`,
           503,
         );
       }
@@ -252,13 +286,20 @@ export async function generateNativeAi(
           );
         return null;
       });
-      if (!res.ok)
+      if (!res.ok) {
+        const errorDetail = payload?.error?.message || payload?.error || 'Không có chi tiết';
         throw new AiFailure(
           'MODEL_HTTP_ERROR',
           stage,
-          `Ollama trả HTTP ${res.status}: ${String(payload?.error || 'Không có chi tiết').slice(0, 400)}`,
+          `${providerLabel} trả HTTP ${res.status}: ${String(errorDetail).slice(0, 400)}`,
         );
-      rawOutput = typeof payload?.message?.content === 'string' ? payload.message.content : '';
+      }
+      rawOutput =
+        typeof payload?.choices?.[0]?.message?.content === 'string'
+          ? payload.choices[0].message.content
+          : typeof payload?.message?.content === 'string'
+            ? payload.message.content
+            : '';
       trace?.({
         id: 'generation',
         title: 'Sinh câu trả lời',
@@ -328,6 +369,7 @@ export async function generateNativeAi(
             : output.reason,
         sources,
         promptVersion: PROMPT_VERSION,
+        ...(replyLanguage ? { replyLanguage } : {}),
       };
       stage = 'audit';
       trace?.({

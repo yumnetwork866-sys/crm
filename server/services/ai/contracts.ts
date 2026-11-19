@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { aiTestLanguages } from '../../../shared/aiTestLanguage';
 import { SYSTEM_PROMPT_MAX_LENGTH } from '../../../shared/aiSystemPrompt';
 import { retrievalModes, hybridStrategies } from '../../../shared/knowledgeRetrievalSettings';
 import {
@@ -38,7 +39,39 @@ export const chunkSettingsSchema = z
     message: 'Thiết lập chia đoạn không hợp lệ.',
   });
 
+export const aiProviders = [
+  'ollama',
+  'openai',
+  'deepseek',
+  'gemini',
+  'groq',
+  'custom',
+] as const;
+export type AiProvider = (typeof aiProviders)[number];
+
 export const aiConfigSchema = z.object({
+  provider: z.enum(aiProviders).optional(),
+  apiKey: z
+    .string()
+    .trim()
+    .max(1000)
+    .nullable()
+    .optional()
+    .transform((val) => (val === undefined ? undefined : val ? val.trim() : null)),
+  ollamaUrl: z
+    .union([
+      z
+        .string()
+        .trim()
+        .url('Địa chỉ URL máy chủ Ollama không hợp lệ (cần bắt đầu bằng http:// hoặc https://).')
+        .max(500),
+      z.literal(''),
+      z.null(),
+    ])
+    .optional()
+    .transform((val) =>
+      val === undefined ? undefined : val ? val.trim().replace(/\/+$/, '') : null,
+    ),
   model: z
     .string()
     .trim()
@@ -81,6 +114,9 @@ export const aiConfigSchema = z.object({
     .optional(),
 });
 export const assistantConfigSchema = aiConfigSchema.pick({
+  provider: true,
+  apiKey: true,
+  ollamaUrl: true,
   model: true,
   suggestionsEnabled: true,
   autoReplyEnabled: true,
@@ -125,6 +161,10 @@ export const generationInputSchema = z.object({
     .optional(),
 });
 export type GenerationInput = z.infer<typeof generationInputSchema>;
+export const aiTestInputSchema = generationInputSchema.extend({
+  replyLanguage: z.enum(aiTestLanguages).optional(),
+});
+export type AiTestInput = z.infer<typeof aiTestInputSchema>;
 export const aiOutputSchema = z
   .object({
     suggestions: z.array(z.string().trim().min(1).max(1200)).min(1).max(3),

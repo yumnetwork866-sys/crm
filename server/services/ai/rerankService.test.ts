@@ -163,6 +163,7 @@ describe('Ollama reranking', () => {
   it('validates that the selected rerank model is installed before saving', async () => {
     vi.mocked(listAiModels).mockResolvedValue({
       connected: true,
+      url: 'http://127.0.0.1:11434',
       models: ['qwen3:4b'],
       embeddingModels: [],
       error: null,

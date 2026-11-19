@@ -2,6 +2,9 @@ import type { RetrievalSettings } from './knowledgeRetrievalSettings';
 
 export type ConfigurationScope = 'assistant' | 'rag';
 export interface ScopedAiConfiguration {
+  provider?: string;
+  apiKey?: string | null;
+  ollamaUrl?: string | null;
   model: string;
   suggestionsEnabled: boolean;
   autoReplyEnabled: boolean;
@@ -12,6 +15,9 @@ export interface ScopedAiConfiguration {
   retrievalSettings: RetrievalSettings;
 }
 export const assistantConfigurationFields = [
+  'provider',
+  'apiKey',
+  'ollamaUrl',
   'model',
   'suggestionsEnabled',
   'autoReplyEnabled',
