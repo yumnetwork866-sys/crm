@@ -1,5 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Bot,
+  CheckCircle2,
   FileText,
   Loader2,
   Mic,
@@ -558,7 +561,7 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
               role="dialog"
               aria-label="Gợi ý trả lời"
               tabIndex={-1}
-              className="absolute bottom-full right-0 z-50 mb-2 flex max-h-[min(20rem,50dvh)] w-80 max-w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-xl focus:outline-none"
+              className="absolute bottom-full right-0 z-50 mb-2 flex max-h-[min(30rem,75dvh)] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl focus:outline-none"
               onBlur={(event) => {
                 const next = event.relatedTarget as Node | null;
                 if (next && !event.currentTarget.contains(next) && !suggestionsButtonRef.current?.contains(next)) setIsSuggestionsOpen(false);
@@ -575,8 +578,11 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
                 items[index]?.focus();
               }}
             >
-              <div className="flex shrink-0 items-center justify-between gap-2 px-1 pb-1.5">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800"><Sparkles data-colored="true" className="h-3.5 w-3.5 text-[#1fa855]" />Gợi ý trả lời</span>
+              <div className="flex shrink-0 items-center justify-between gap-2 px-1 pb-2 border-b border-slate-100">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <Sparkles data-colored="true" className="h-3.5 w-3.5 text-[#1fa855]" />
+                  Gợi ý & Bản xem trước AI
+                </span>
                 <div className="flex items-center gap-0.5">
                   <button
                     type="button"
@@ -600,25 +606,87 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
                 </div>
               </div>
               {suggestedReplies.isLoading ? (
-                <div role="status" className="flex items-center gap-2 px-2 py-4 text-xs text-slate-500">
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />Đang tạo gợi ý...
+                <div role="status" className="flex items-center gap-2 px-2 py-6 text-xs text-slate-500">
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#1fa855]" />
+                  Đang phân tích & tạo phản hồi AI...
                 </div>
               ) : suggestedReplies.error ? (
                 <div role="alert" className="px-2 py-3 text-xs leading-5 text-rose-600">{suggestedReplies.error}</div>
               ) : (
-                <div className="min-h-0 space-y-1 overflow-y-auto whatsapp-scrollbar">
-                  {suggestedReplies.suggestions.map((text, index) => (
-                    <button
-                      key={index}
-                      type="button"
-                      data-suggestion
-                      onClick={() => handleApplySuggestion(text)}
-                      className="group/suggestion flex w-full cursor-pointer items-start gap-2 rounded-xl px-2 py-2.5 text-left transition hover:bg-emerald-50 focus:bg-emerald-50 focus:outline-none"
-                    >
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10px] font-medium text-slate-500 group-hover/suggestion:bg-emerald-100">{index + 1}</span>
-                      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-700">{text}</span>
-                    </button>
-                  ))}
+                <div className="min-h-0 space-y-2.5 overflow-y-auto whatsapp-scrollbar pt-2">
+                  {/* Bản xem trước Trả lời tự động (Auto-Reply Preview) */}
+                  {suggestedReplies.autoReply && (
+                    <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                          <Bot className="h-3.5 w-3.5 text-emerald-600" />
+                          Xem trước Tự động trả lời
+                        </span>
+                        {suggestedReplies.autoReply.shouldAutoReply ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100/80 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 border border-emerald-300/60">
+                            <CheckCircle2 className="h-2.5 w-2.5 text-emerald-600" />
+                            Đủ chuẩn tự động
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full bg-amber-100/80 px-2 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-300/60"
+                            title={suggestedReplies.autoReply.reason || 'Chưa đủ điều kiện tự động gửi'}
+                          >
+                            <AlertCircle className="h-2.5 w-2.5 text-amber-600" />
+                            Cần người duyệt
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-suggestion
+                        onClick={() => handleApplySuggestion(suggestedReplies.autoReply!.answer)}
+                        className="group/auto w-full text-left rounded-lg bg-white p-2.5 border border-slate-200/80 shadow-2xs hover:border-emerald-400 hover:bg-emerald-50/40 transition cursor-pointer"
+                        title="Bấm để đưa câu trả lời này vào khung soạn thảo"
+                      >
+                        <p className="text-xs leading-relaxed text-slate-800 whitespace-pre-wrap break-words line-clamp-5 group-hover/auto:text-slate-900">
+                          {suggestedReplies.autoReply.answer}
+                        </p>
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
+                          <span className="truncate italic text-slate-400">
+                            {suggestedReplies.autoReply.reason ||
+                              (suggestedReplies.autoReply.shouldAutoReply
+                                ? 'Được bảo chứng từ tài liệu RAG'
+                                : 'Chưa đủ thông tin chắc chắn')}
+                          </span>
+                          <span className="shrink-0 font-medium text-emerald-600 group-hover/auto:underline">
+                            Dùng câu này &rarr;
+                          </span>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Gợi ý ngắn gọn */}
+                  {suggestedReplies.suggestions.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="px-1 text-[11px] font-semibold text-slate-500">
+                        Gợi ý ngắn gọn ({suggestedReplies.suggestions.length})
+                      </div>
+                      {suggestedReplies.suggestions.map((text, index) => (
+                        <button
+                          key={index}
+                          type="button"
+                          data-suggestion
+                          onClick={() => handleApplySuggestion(text)}
+                          className="group/suggestion flex w-full cursor-pointer items-start gap-2 rounded-xl px-2 py-2 text-left transition hover:bg-emerald-50 focus:bg-emerald-50 focus:outline-none"
+                        >
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10px] font-medium text-slate-500 group-hover/suggestion:bg-emerald-100">
+                            {index + 1}
+                          </span>
+                          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-700">
+                            {text}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

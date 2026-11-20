@@ -7,13 +7,27 @@ interface UseSuggestedRepliesOptions {
   enabled?: boolean;
 }
 
+export interface AutoReplyPreview {
+  answer: string;
+  shouldAutoReply: boolean;
+  reason?: string;
+  sourceIds?: string[];
+  sources?: Array<{ id: string; title: string; content: string }>;
+}
+
 export interface UseSuggestedRepliesReturn {
   suggestions: string[];
+  autoReply?: AutoReplyPreview | null;
   isLoading: boolean;
   isVisible: boolean;
   error: string;
   dismissSuggestions: () => void;
   refreshSuggestions: () => void;
+}
+
+interface CachedSuggestionsData {
+  suggestions: string[];
+  autoReply?: AutoReplyPreview | null;
 }
 
 export function useSuggestedReplies({
@@ -24,16 +38,18 @@ export function useSuggestedReplies({
   const [result, setResult] = useState<{
     key: string;
     suggestions: string[];
+    autoReply?: AutoReplyPreview | null;
     isLoading: boolean;
     error?: string;
   }>({
     key: '',
     suggestions: [],
+    autoReply: null,
     isLoading: false,
   });
   const [dismissedKeys, setDismissedKeys] = useState<Record<string, boolean>>({});
   const [refreshVersion, setRefreshVersion] = useState(0);
-  const cacheRef = useRef(new Map<string, string[]>());
+  const cacheRef = useRef(new Map<string, CachedSuggestionsData>());
   const forceRefreshRef = useRef('');
   const threadRef = useRef(activeThread);
   const [serverEnabled, setServerEnabled] = useState(true);
@@ -74,14 +90,19 @@ export function useSuggestedReplies({
 
     const cached = cacheRef.current.get(requestKey);
     if (cached) {
-      setResult({ key: requestKey, suggestions: cached, isLoading: false });
+      setResult({
+        key: requestKey,
+        suggestions: cached.suggestions,
+        autoReply: cached.autoReply,
+        isLoading: false,
+      });
       return;
     }
 
     const controller = new AbortController();
     const force = forceRefreshRef.current === requestKey;
     forceRefreshRef.current = '';
-    setResult({ key: requestKey, suggestions: [], isLoading: true });
+    setResult({ key: requestKey, suggestions: [], autoReply: null, isLoading: true });
 
     const fetchSuggestions = async () => {
       try {
@@ -119,14 +140,25 @@ export function useSuggestedReplies({
         const items: string[] = Array.isArray(data.suggestions)
           ? data.suggestions.filter((item: unknown) => typeof item === 'string' && item.trim())
           : [];
-        if (!items.length) throw new Error('AI trả kết quả không hợp lệ. Vui lòng thử lại.');
-        cacheRef.current.set(requestKey, items);
-        setResult({ key: requestKey, suggestions: items, isLoading: false });
+        const autoReply: AutoReplyPreview | null =
+          typeof data.answer === 'string' && data.answer.trim()
+            ? {
+                answer: data.answer.trim(),
+                shouldAutoReply: Boolean(data.shouldAutoReply),
+                reason: typeof data.reason === 'string' ? data.reason : undefined,
+                sourceIds: Array.isArray(data.sourceIds) ? data.sourceIds : undefined,
+                sources: Array.isArray(data.sources) ? data.sources : undefined,
+              }
+            : null;
+        if (!items.length && !autoReply) throw new Error('AI trả kết quả không hợp lệ. Vui lòng thử lại.');
+        cacheRef.current.set(requestKey, { suggestions: items, autoReply });
+        setResult({ key: requestKey, suggestions: items, autoReply, isLoading: false });
       } catch (err) {
         if (!controller.signal.aborted) {
           setResult({
             key: requestKey,
             suggestions: [],
+            autoReply: null,
             isLoading: false,
             error: err instanceof Error ? err.message : 'Không kết nối được AI.',
           });
@@ -163,6 +195,7 @@ export function useSuggestedReplies({
   }, [requestKey, available, isCustomerLast]);
 
   const suggestions = result.key === requestKey ? result.suggestions : [];
+  const autoReply = result.key === requestKey ? result.autoReply : null;
   const isLoading =
     available && isCustomerLast && !isDismissed && result.key === requestKey && result.isLoading;
   const error = result.key === requestKey ? result.error || '' : '';
@@ -170,7 +203,15 @@ export function useSuggestedReplies({
     available &&
     isCustomerLast &&
     !isDismissed &&
-    (isLoading || suggestions.length > 0 || Boolean(error));
+    (isLoading || suggestions.length > 0 || Boolean(autoReply) || Boolean(error));
 
-  return { suggestions, isLoading, isVisible, error, dismissSuggestions, refreshSuggestions };
+  return {
+    suggestions,
+    autoReply,
+    isLoading,
+    isVisible,
+    error,
+    dismissSuggestions,
+    refreshSuggestions,
+  };
 }
