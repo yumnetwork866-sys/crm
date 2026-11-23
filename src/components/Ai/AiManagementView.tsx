@@ -5,13 +5,18 @@ import {
   ArrowRight,
   BookOpen,
   Bot,
+  Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
   Eye,
   EyeOff,
   FileText,
   FlaskConical,
   Loader2,
+  MessageSquare,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -19,6 +24,7 @@ import {
   Server,
   Settings,
   ShieldCheck,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -151,6 +157,13 @@ interface AiRun {
   sources?: unknown;
   createdAt: string;
 }
+interface AiRunsResponse {
+  items: AiRun[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
 interface TestResult {
   trace?: AiTraceStep[];
   sourceIds?: string[];
@@ -200,6 +213,233 @@ type Tab = (typeof tabs)[number]['id'];
 const dateLabel = (value: string) => new Date(value).toLocaleString('vi-VN');
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : 'Không xử lý được yêu cầu. Vui lòng thử lại.';
+
+function getPageNumbers(current: number, total: number): (number | string)[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  if (current <= 4) {
+    return [1, 2, 3, 4, 5, '...', total];
+  }
+  if (current >= total - 3) {
+    return [1, '...', total - 4, total - 3, total - 2, total - 1, total];
+  }
+  return [1, '...', current - 1, current, current + 1, '...', total];
+}
+
+function LogCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    void navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      className="inline-flex items-center justify-center rounded p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+      title={copied ? 'Đã sao chép' : 'Sao chép'}
+      aria-label={copied ? 'Đã sao chép' : 'Sao chép'}
+    >
+      {copied ? (
+        <Check className="h-3.5 w-3.5 text-emerald-600" />
+      ) : (
+        <Copy className="h-3.5 w-3.5" />
+      )}
+    </button>
+  );
+}
+
+function AiRunDetailCard({ run }: { run: AiRun }) {
+  const output =
+    typeof run.output === 'object' && run.output !== null
+      ? (run.output as Record<string, any>)
+      : null;
+  const answer = typeof output?.answer === 'string' ? output.answer.trim() : '';
+  const suggestions: string[] = Array.isArray(output?.suggestions) ? output.suggestions : [];
+  const shouldAutoReply = output?.shouldAutoReply === true;
+  const reason = typeof output?.reason === 'string' ? output.reason.trim() : '';
+  const sourceIds: string[] = Array.isArray(output?.sourceIds) ? output.sourceIds : [];
+  const issues: string[] = Array.isArray(output?.issues) ? output.issues : [];
+  const sources: Record<string, any>[] = Array.isArray(run.sources)
+    ? (run.sources as Record<string, any>[])
+    : [];
+
+  return (
+    <div className="mt-3 space-y-3 pt-3 border-t border-slate-100 text-xs">
+      {/* 1. Header Metadata gọn gàng */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+        <span>
+          Model: <span className="font-medium text-slate-700">{run.model}</span>
+        </span>
+        <span className="text-slate-300">•</span>
+        <span>
+          Bước: <span className="font-medium text-slate-700">{run.stage}</span>
+        </span>
+        <span className="text-slate-300">•</span>
+        <span className="inline-flex items-center gap-1 font-mono text-slate-600">
+          ID: {run.id.slice(0, 8)}
+          <LogCopyButton text={run.id} />
+        </span>
+        {run.requestId && (
+          <>
+            <span className="text-slate-300">•</span>
+            <span className="inline-flex items-center gap-1 font-mono text-slate-600">
+              Req: {run.requestId.slice(0, 8)}
+              <LogCopyButton text={run.requestId} />
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* 2. Error banner nếu có */}
+      {run.errorMessage && (
+        <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 p-2.5 text-xs text-rose-800">
+          <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <span className="font-semibold">{run.errorCode || 'Lỗi xử lý'}: </span>
+            <span>{run.errorMessage}</span>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Output: Câu trả lời */}
+      {answer && (
+        <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/30 p-2.5 space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] font-medium text-emerald-800">
+            <span className="flex items-center gap-1.5">
+              <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
+              Câu trả lời
+            </span>
+            <LogCopyButton text={answer} />
+          </div>
+          <p className="text-xs leading-relaxed text-slate-800 whitespace-pre-wrap">
+            {answer}
+          </p>
+        </div>
+      )}
+
+      {/* 4. Output: Danh sách gợi ý */}
+      {suggestions.length > 0 && (
+        <div className="space-y-1.5">
+          <span className="flex items-center gap-1 text-[11px] font-medium text-slate-600">
+            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+            Gợi ý trả lời ({suggestions.length})
+          </span>
+          <div className="space-y-1">
+            {suggestions.map((sug, i) => (
+              <div
+                key={i}
+                className="flex items-start justify-between gap-2 rounded-md bg-slate-50 border border-slate-100 px-2.5 py-1.5 text-xs text-slate-700"
+              >
+                <span className="leading-relaxed flex-1">{sug}</span>
+                <LogCopyButton text={sug} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 5. Tự động gửi & Lý do / Cảnh báo */}
+      {(reason || issues.length > 0) && (
+        <div className="space-y-1 text-[11px] text-slate-600">
+          {reason && (
+            <p className="flex items-baseline gap-1.5">
+              <span className={`font-medium ${shouldAutoReply ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {shouldAutoReply ? '✓ Tự động gửi:' : '⊘ Không tự động gửi:'}
+              </span>
+              <span className="italic text-slate-500">{reason}</span>
+            </p>
+          )}
+          {issues.length > 0 && (
+            <p className="flex items-baseline gap-1.5 text-amber-800">
+              <span className="font-medium shrink-0">Cảnh báo:</span>
+              <span>{issues.join(' • ')}</span>
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* 6. Tài liệu nguồn RAG (dạng pills gọn gàng) */}
+      {sources.length > 0 && (
+        <div className="space-y-1.5">
+          <span className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+            <FileText className="h-3.5 w-3.5 text-indigo-500" />
+            Tài liệu tham khảo ({sources.length})
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {sources.map((src, idx) => {
+              const isCited = sourceIds.includes(src.id);
+              const score =
+                typeof src.rerankScore === 'number'
+                  ? `Rerank: ${src.rerankScore.toFixed(2)}`
+                  : typeof src.semanticScore === 'number'
+                    ? `Vector: ${src.semanticScore.toFixed(2)}`
+                    : typeof src.score === 'number'
+                      ? `Điểm: ${src.score.toFixed(2)}`
+                      : null;
+              return (
+                <span
+                  key={src.id || idx}
+                  title={src.content ? `${src.title || 'Tài liệu'}\n\n${src.content}` : src.title}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] border transition ${
+                    isCited
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 font-medium'
+                      : 'border-slate-200 bg-slate-50/70 text-slate-600'
+                  }`}
+                >
+                  {isCited && <Check className="h-3 w-3 text-emerald-600 shrink-0" />}
+                  <span className="max-w-[200px] truncate">{src.title || 'Tài liệu không tên'}</span>
+                  {score && (
+                    <span className="text-[10px] text-slate-400 font-normal">
+                      · {score}
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 7. Chi tiết kỹ thuật & Dữ liệu gốc gộp chung */}
+      {(run.rawOutput || output) && (
+        <details className="group/raw pt-1 text-[11px] text-slate-500 border-t border-slate-100">
+          <summary className="cursor-pointer font-medium hover:text-slate-800 flex items-center gap-1 py-0.5 select-none">
+            <ChevronRight className="h-3 w-3 transition group-open/raw:rotate-90 text-slate-400" />
+            <span>Chi tiết kỹ thuật (Raw Output & JSON)</span>
+          </summary>
+          <div className="mt-2 space-y-2 pl-4">
+            {run.rawOutput && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] font-medium text-slate-500">
+                  <span>Output thô ({run.rawOutput.length} ký tự)</span>
+                  <LogCopyButton text={run.rawOutput} />
+                </div>
+                <pre className="max-h-48 overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-md border border-slate-200/80 bg-slate-50 p-2 font-mono text-[11px] leading-relaxed text-slate-700">
+                  {run.rawOutput}
+                </pre>
+              </div>
+            )}
+            {output && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] font-medium text-slate-500">
+                  <span>Dữ liệu JSON</span>
+                  <LogCopyButton text={JSON.stringify(run.output, null, 2)} />
+                </div>
+                <pre className="max-h-48 overflow-auto overscroll-contain rounded-md border border-slate-200/80 bg-slate-50 p-2 font-mono text-[11px] leading-relaxed text-slate-700">
+                  {JSON.stringify(run.output, null, 2)}
+                </pre>
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
 
 function SettingSwitch({
   title,
@@ -359,12 +599,19 @@ export const AiManagementView: React.FC = () => {
         ? 5000
         : false,
   });
+  const [runsPage, setRunsPage] = useState(1);
+  const [runsLimit, setRunsLimit] = useState(20);
   const runs = useQuery({
-    queryKey: RUNS_KEY,
-    queryFn: () => api.get<AiRun[]>('/ai/runs'),
+    queryKey: [...RUNS_KEY, runsPage, runsLimit],
+    queryFn: () =>
+      api.get<AiRunsResponse | AiRun[]>(`/ai/runs?page=${runsPage}&limit=${runsLimit}`),
     enabled: tab === 'runs' && canManage,
     refetchOnWindowFocus: false,
   });
+  const runList: AiRun[] = Array.isArray(runs.data) ? runs.data : runs.data?.items ?? [];
+  const totalRunsPages = Array.isArray(runs.data)
+    ? 1
+    : Math.max(1, runs.data?.totalPages ?? 1);
   useEffect(() => {
     const saved = configuration.data;
     if (saved) {
@@ -1923,25 +2170,13 @@ export const AiManagementView: React.FC = () => {
 
       {tab === 'runs' && canManage && (
         <section className={cardStyle}>
-          <div className="flex items-start justify-between gap-4">
-            <p className="text-xs leading-5 text-slate-500">50 lần chạy gần nhất</p>
-            <button
-              type="button"
-              className={secondaryButton}
-              disabled={runs.isFetching}
-              onClick={() => void runs.refetch()}
-            >
-              <RefreshCw className={`h-4 w-4 ${runs.isFetching ? 'animate-spin' : ''}`} />
-              Làm mới
-            </button>
-          </div>
           {runs.isPending ? (
             <p className="py-12 text-center text-sm text-slate-500">Đang tải logs…</p>
           ) : runs.isError ? (
             <p role="alert" className="py-8 text-sm text-rose-700">
               {messageOf(runs.error)}
             </p>
-          ) : !runs.data?.length ? (
+          ) : !runList.length ? (
             <div className="py-14 text-center">
               <Activity className="mx-auto h-9 w-9 text-slate-300" />
               <p className="mt-3 text-sm text-slate-500">Chưa có lần chạy.</p>
@@ -1955,70 +2190,109 @@ export const AiManagementView: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="mt-4 space-y-2">
-              {runs.data.map((run) => (
-                <details
-                  key={run.id}
-                  className="group rounded-xl border border-slate-200 p-3 sm:p-4"
-                >
-                  <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3">
-                    <span
-                      className={`rounded-lg px-2 py-1 text-xs font-semibold ${run.status === 'error' ? 'bg-rose-50 text-rose-700' : run.status === 'blocked' ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}
-                    >
-                      {run.status === 'error'
-                        ? 'Lỗi'
-                        : run.status === 'blocked'
-                          ? 'Không gửi'
-                          : 'Hoàn tất'}
-                    </span>
-                    <span className="min-w-0 flex-1 text-sm font-medium text-slate-800">
-                      {run.operation === 'test'
-                        ? 'Thử AI'
-                        : run.operation === 'reply'
-                          ? 'Tự động trả lời'
-                          : 'Gợi ý'}
-                      <span className="ml-2 text-xs font-normal text-slate-500">{run.brand}</span>
-                    </span>
-                    <span className="text-xs text-slate-500">
-                      {(run.durationMs / 1000).toFixed(1)}s · {dateLabel(run.createdAt)}
-                    </span>
-                    <ChevronDown className="h-4 w-4 text-slate-400 transition group-open:rotate-180" />
-                  </summary>
-                  <div className="mt-4 space-y-3 text-xs text-slate-600">
-                    <p className="break-all">
-                      Lần chạy: {run.id}
-                      {run.requestId && ` · Request: ${run.requestId}`}
-                    </p>
-                    <p>
-                      Model: {run.model} · Bước: {run.stage}
-                    </p>
-                    {run.errorMessage && (
-                      <p className="rounded-lg bg-rose-50 p-3 text-rose-700">
-                        {run.errorCode}: {run.errorMessage}
-                      </p>
-                    )}
-                    <details>
-                      <summary className="cursor-pointer font-medium">Output đã kiểm tra</summary>
-                      <pre className="mt-2 max-h-80 overflow-auto rounded-lg bg-slate-950 p-3 text-slate-100">
-                        {JSON.stringify(run.output || {}, null, 2)}
-                      </pre>
-                    </details>
-                    <details>
-                      <summary className="cursor-pointer font-medium">Output gốc từ model</summary>
-                      <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-slate-100">
-                        {run.rawOutput || 'Chưa có output.'}
-                      </pre>
-                    </details>
-                    <details>
-                      <summary className="cursor-pointer font-medium">Nguồn kiến thức</summary>
-                      <pre className="mt-2 max-h-60 overflow-auto rounded-lg bg-slate-50 p-3">
-                        {JSON.stringify(run.sources || [], null, 2)}
-                      </pre>
-                    </details>
-                  </div>
-                </details>
-              ))}
-            </div>
+            <>
+              <div className="mt-4 space-y-2">
+                {runList.map((run) => (
+                  <details
+                    key={run.id}
+                    className="group rounded-xl border border-slate-200 p-3 sm:p-4"
+                  >
+                    <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3">
+                      <span
+                        className={`rounded-lg px-2 py-1 text-xs font-semibold ${run.status === 'error' ? 'bg-rose-50 text-rose-700' : run.status === 'blocked' ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}
+                      >
+                        {run.status === 'error'
+                          ? 'Lỗi'
+                          : run.status === 'blocked'
+                            ? 'Không gửi'
+                            : 'Hoàn tất'}
+                      </span>
+                      <span className="min-w-0 flex-1 text-sm font-medium text-slate-800">
+                        {run.operation === 'test'
+                          ? 'Thử AI'
+                          : run.operation === 'reply'
+                            ? 'Tự động trả lời'
+                            : 'Gợi ý'}
+                        <span className="ml-2 text-xs font-normal text-slate-500">{run.brand}</span>
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        {(run.durationMs / 1000).toFixed(1)}s · {dateLabel(run.createdAt)}
+                      </span>
+                      <ChevronDown className="h-4 w-4 text-slate-400 transition group-open:rotate-180" />
+                    </summary>
+                    <AiRunDetailCard run={run} />
+                  </details>
+                ))}
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                <div className="flex items-center gap-2">
+                  <label htmlFor="runs-page-size" className="text-xs text-slate-500 whitespace-nowrap">
+                    Mỗi trang:
+                  </label>
+                  <select
+                    id="runs-page-size"
+                    value={runsLimit}
+                    onChange={(e) => {
+                      setRunsLimit(Number(e.target.value));
+                      setRunsPage(1);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-emerald-500"
+                  >
+                    <option value={20}>20</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setRunsPage((p) => Math.max(1, p - 1))}
+                    disabled={runsPage <= 1 || runs.isFetching}
+                    aria-label="Trang trước"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" /> Trước
+                  </button>
+
+                  {getPageNumbers(runsPage, totalRunsPages).map((p, idx) =>
+                    p === '...' ? (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        className="px-1.5 text-xs text-slate-400 select-none"
+                      >
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setRunsPage(Number(p))}
+                        disabled={runs.isFetching || runsPage === p}
+                        className={`min-w-8 h-8 rounded-lg text-xs transition ${
+                          runsPage === p
+                            ? 'bg-emerald-600 text-white font-semibold shadow-xs'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium'
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    ),
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setRunsPage((p) => Math.min(totalRunsPages, p + 1))}
+                    disabled={runsPage >= totalRunsPages || runs.isFetching}
+                    aria-label="Trang sau"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Sau <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </>
           )}
         </section>
       )}

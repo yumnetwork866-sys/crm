@@ -453,11 +453,30 @@ router.post(
     }
   },
 );
-router.get('/runs', requirePermission(Permission.AI_MANAGE), async (_req, res) => {
+router.get('/runs', requirePermission(Permission.AI_MANAGE), async (req, res) => {
   try {
-    return res.json(
-      await prisma.aiRun.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50 }),
-    );
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(5, parseInt(String(req.query.limit || '20'), 10) || 20));
+    const skip = (page - 1) * limit;
+
+    const [total, items] = await prisma.$transaction([
+      prisma.aiRun.count(),
+      prisma.aiRun.findMany({
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take: limit,
+      }),
+    ]);
+
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+
+    return res.json({
+      items,
+      total,
+      page,
+      limit,
+      totalPages,
+    });
   } catch (error) {
     return failure(res, error);
   }
