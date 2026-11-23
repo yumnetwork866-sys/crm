@@ -1,4 +1,11 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FC,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import {
   AlertCircle,
   Bot,
@@ -42,7 +49,7 @@ export interface MessageComposerBarProps {
   showSenderIdentity?: boolean;
 }
 
-export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
+export const MessageComposerBar: FC<MessageComposerBarProps> = ({
   composer,
   notifyTyping,
   stopTyping,
@@ -94,19 +101,74 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
     brandName,
   });
 
+  // Hướng 2: Smart Auto-Peek & Tự ẩn khi gõ phím
   const [isSuggestionsOpen, setIsSuggestionsOpen] = useState(false);
   const suggestionsButtonRef = useRef<HTMLButtonElement>(null);
   const suggestionsPanelRef = useRef<HTMLDivElement>(null);
   const suggestionsPanelId = useId();
+  const lastAutoPeekedKeyRef = useRef<string | null>(null);
 
-  useEffect(() => { setIsSuggestionsOpen(false); }, [activeThread?.threadId, activeThread?.lastMessage.id]);
-  useEffect(() => { if (!suggestedReplies.isVisible) setIsSuggestionsOpen(false); }, [suggestedReplies.isVisible]);
+  const hasSuggestions = Boolean(
+    suggestedReplies.autoReply?.answer || suggestedReplies.suggestions.length > 0
+  );
 
+  // Đóng khi đổi thread
+  useEffect(() => {
+    setIsSuggestionsOpen(false);
+    lastAutoPeekedKeyRef.current = null;
+  }, [activeThread?.threadId]);
+
+  // Đóng khi suggestedReplies không còn visible
+  useEffect(() => {
+    if (!suggestedReplies.isVisible) {
+      setIsSuggestionsOpen(false);
+    }
+  }, [suggestedReplies.isVisible]);
+
+  // Tự động bung ra (Smart Auto-Peek) khi có gợi ý mới và người dùng chưa gõ gì
+  useEffect(() => {
+    if (!suggestedReplies.isVisible) return;
+
+    const peekKey = `${activeThread?.threadId ?? ''}:${activeThread?.lastMessage.id ?? ''}:${suggestedReplies.suggestions.join('|')}:${suggestedReplies.autoReply?.answer ?? ''}`;
+
+    if (
+      !suggestedReplies.isLoading &&
+      hasSuggestions &&
+      !inputText.trim() &&
+      lastAutoPeekedKeyRef.current !== peekKey
+    ) {
+      lastAutoPeekedKeyRef.current = peekKey;
+      setIsSuggestionsOpen(true);
+    }
+  }, [
+    suggestedReplies.isVisible,
+    suggestedReplies.isLoading,
+    hasSuggestions,
+    inputText,
+    activeThread?.threadId,
+    activeThread?.lastMessage.id,
+    suggestedReplies.suggestions,
+    suggestedReplies.autoReply,
+  ]);
+
+  // Tự động ẩn khi người dùng bắt đầu gõ phím
+  useEffect(() => {
+    if (inputText.trim().length > 0 && isSuggestionsOpen) {
+      setIsSuggestionsOpen(false);
+    }
+  }, [inputText, isSuggestionsOpen]);
+
+  // Click outside & Escape handling
   useEffect(() => {
     if (!isSuggestionsOpen) return;
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!suggestionsPanelRef.current?.contains(target) && !suggestionsButtonRef.current?.contains(target)) setIsSuggestionsOpen(false);
+      if (
+        !suggestionsPanelRef.current?.contains(target) &&
+        !suggestionsButtonRef.current?.contains(target)
+      ) {
+        setIsSuggestionsOpen(false);
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -114,24 +176,24 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
       setIsSuggestionsOpen(false);
       suggestionsButtonRef.current?.focus();
     };
-    const frame = requestAnimationFrame(() => {
-      const panel = suggestionsPanelRef.current;
-      (panel?.querySelector<HTMLButtonElement>('[data-suggestion]') || panel)?.focus();
-    });
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      cancelAnimationFrame(frame);
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isSuggestionsOpen, suggestedReplies.suggestions.length, suggestedReplies.isLoading]);
+  }, [isSuggestionsOpen]);
 
   const handleApplySuggestion = (text: string) => {
     setIsSuggestionsOpen(false);
     setInputText(text);
     setTimeout(() => {
-      textareaRef.current?.focus();
+      const textarea = textareaRef.current;
+      if (textarea) {
+        textarea.focus();
+        textarea.selectionStart = text.length;
+        textarea.selectionEnd = text.length;
+      }
     }, 0);
   };
 
@@ -197,7 +259,7 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
     }
   };
 
-  const handleSeekPreview = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleSeekPreview = (e: ReactMouseEvent<HTMLDivElement>) => {
     const audio = previewAudioRef.current;
     if (!audio) return;
     const dur = recordedAudio?.duration || audio.duration || 0;
@@ -257,10 +319,10 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
     const row = selected.getBoundingClientRect();
     if (row.top < top) list.scrollTop += row.top - top;
     else if (row.bottom > bottom) list.scrollTop += row.bottom - bottom;
-  }, [activeSlashIndex, selectedTemplateId, isTemplatePickerActive, isSuggestionsOpen]);
+  }, [activeSlashIndex, selectedTemplateId, isTemplatePickerActive]);
 
   useEffect(() => {
-    if (isSuggestionsOpen || (!showEmojiPicker && !isTemplatePickerActive)) return;
+    if (!showEmojiPicker && !isTemplatePickerActive) return;
 
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -316,7 +378,6 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
       document.removeEventListener('keydown', handleGlobalKeyDown);
     };
   }, [
-    isSuggestionsOpen,
     showEmojiPicker,
     setShowEmojiPicker,
     isTemplatePickerActive,
@@ -348,7 +409,7 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
   return (
     <>
       {/* Unified Quick Templates Popup (Triggered by ⚡ button OR typing /) */}
-      {isTemplatePickerActive && !isSuggestionsOpen && (
+      {isTemplatePickerActive && (
         <div
           ref={templatePickerRef}
           className="absolute bottom-16 left-3 sm:left-6 bg-white border border-slate-300 rounded-2xl p-3 shadow-2xl z-50 w-88 max-w-[calc(100vw-2rem)] max-h-80 overflow-hidden flex flex-col animate-fadeIn divide-y divide-slate-100"
@@ -523,7 +584,7 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
         </div>
       )}
 
-      {/* Keep suggestions collapsed until requested, next to the sender identity. */}
+      {/* Sender Identity & AI Suggestions Auto-Peek Bar */}
       {(senderIdentity || suggestedReplies.isVisible) && (
         <div className="relative mx-3 mb-1 flex min-w-0 shrink-0 items-center gap-2">
           {senderIdentity && <div className="min-w-0 flex-1">{senderIdentity}</div>}
@@ -546,14 +607,22 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
               aria-haspopup="dialog"
               aria-controls={suggestionsPanelId}
               aria-expanded={isSuggestionsOpen}
-              className={`ml-auto inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium text-[#1fa855] shadow-2xs transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1fa855]/40 ${isSuggestionsOpen ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200/80 bg-white/95 hover:border-emerald-300 hover:bg-emerald-50'}`}
+              className={`ml-auto inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium text-[#1fa855] shadow-2xs transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1fa855]/40 ${
+                isSuggestionsOpen
+                  ? 'border-emerald-300 bg-emerald-50'
+                  : 'border-slate-200/80 bg-white/95 hover:border-emerald-300 hover:bg-emerald-50'
+              }`}
             >
-              {suggestedReplies.isLoading
-                ? <Loader2 data-colored="true" className="h-3.5 w-3.5 animate-spin" />
-                : <Sparkles data-colored="true" className="h-3.5 w-3.5" />}
+              {suggestedReplies.isLoading ? (
+                <Loader2 data-colored="true" className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles data-colored="true" className="h-3.5 w-3.5" />
+              )}
               Gợi ý
             </button>
           )}
+
+          {/* Smart Auto-Peek Suggestions Panel */}
           {suggestedReplies.isVisible && isSuggestionsOpen && (
             <div
               ref={suggestionsPanelRef}
@@ -561,27 +630,42 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
               role="dialog"
               aria-label="Gợi ý trả lời"
               tabIndex={-1}
-              className="absolute bottom-full right-0 z-50 mb-2 flex max-h-[min(30rem,75dvh)] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl focus:outline-none"
+              className="absolute bottom-full right-0 z-50 mb-2 flex max-h-[min(30rem,75dvh)] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl focus:outline-none animate-fadeIn"
               onBlur={(event) => {
                 const next = event.relatedTarget as Node | null;
-                if (next && !event.currentTarget.contains(next) && !suggestionsButtonRef.current?.contains(next)) setIsSuggestionsOpen(false);
+                if (
+                  next &&
+                  !event.currentTarget.contains(next) &&
+                  !suggestionsButtonRef.current?.contains(next)
+                ) {
+                  setIsSuggestionsOpen(false);
+                }
               }}
               onKeyDown={(event) => {
                 if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-                const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-suggestion]'));
+                const items = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-suggestion]')
+                );
                 if (!items.length) return;
                 event.preventDefault();
                 const current = items.indexOf(document.activeElement as HTMLButtonElement);
-                const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-                  : current < 0 ? (event.key === 'ArrowUp' ? items.length - 1 : 0)
-                  : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                const index =
+                  event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                    ? items.length - 1
+                    : current < 0
+                    ? event.key === 'ArrowUp'
+                      ? items.length - 1
+                      : 0
+                    : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
                 items[index]?.focus();
               }}
             >
               <div className="flex shrink-0 items-center justify-between gap-2 px-1 pb-2 border-b border-slate-100">
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                   <Sparkles data-colored="true" className="h-3.5 w-3.5 text-[#1fa855]" />
-                  Gợi ý & Bản xem trước AI
+                  Gợi ý
                 </span>
                 <div className="flex items-center gap-0.5">
                   <button
@@ -592,11 +676,16 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
                     title="Tạo lại gợi ý"
                     className="flex h-6 w-6 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 transition cursor-pointer disabled:opacity-40"
                   >
-                    <RotateCw className={`h-3.5 w-3.5 ${suggestedReplies.isLoading ? 'animate-spin' : ''}`} />
+                    <RotateCw
+                      className={`h-3.5 w-3.5 ${suggestedReplies.isLoading ? 'animate-spin' : ''}`}
+                    />
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setIsSuggestionsOpen(false); suggestionsButtonRef.current?.focus(); }}
+                    onClick={() => {
+                      setIsSuggestionsOpen(false);
+                      suggestionsButtonRef.current?.focus();
+                    }}
                     aria-label="Đóng gợi ý trả lời"
                     title="Đóng"
                     className="flex h-6 w-6 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 transition cursor-pointer"
@@ -605,13 +694,16 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
                   </button>
                 </div>
               </div>
+
               {suggestedReplies.isLoading ? (
-                <div role="status" className="flex items-center gap-2 px-2 py-6 text-xs text-slate-500">
+                <div role="status" className="flex items-center justify-center gap-2 px-2 py-4 text-xs text-slate-400">
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#1fa855]" />
-                  Đang phân tích & tạo phản hồi AI...
+                  Đang tạo gợi ý...
                 </div>
               ) : suggestedReplies.error ? (
-                <div role="alert" className="px-2 py-3 text-xs leading-5 text-rose-600">{suggestedReplies.error}</div>
+                <div role="alert" className="px-2 py-3 text-xs leading-5 text-rose-600">
+                  {suggestedReplies.error}
+                </div>
               ) : (
                 <div className="min-h-0 space-y-2.5 overflow-y-auto whatsapp-scrollbar pt-2">
                   {/* Bản xem trước Trả lời tự động (Auto-Reply Preview) */}
@@ -648,17 +740,11 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
                         <p className="text-xs leading-relaxed text-slate-800 whitespace-pre-wrap break-words line-clamp-5 group-hover/auto:text-slate-900">
                           {suggestedReplies.autoReply.answer}
                         </p>
-                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
-                          <span className="truncate italic text-slate-400">
-                            {suggestedReplies.autoReply.reason ||
-                              (suggestedReplies.autoReply.shouldAutoReply
-                                ? 'Được bảo chứng từ tài liệu RAG'
-                                : 'Chưa đủ thông tin chắc chắn')}
-                          </span>
-                          <span className="shrink-0 font-medium text-emerald-600 group-hover/auto:underline">
-                            Dùng câu này &rarr;
-                          </span>
-                        </div>
+                        {suggestedReplies.autoReply.reason && (
+                          <div className="mt-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-400 italic truncate">
+                            {suggestedReplies.autoReply.reason}
+                          </div>
+                        )}
                       </button>
                     </div>
                   )}
@@ -949,6 +1035,9 @@ export const MessageComposerBar: React.FC<MessageComposerBarProps> = ({
                 onChange={(e) => {
                   setInputText(e.target.value);
                   notifyTyping(e.target.value);
+                  if (e.target.value.trim().length > 0 && isSuggestionsOpen) {
+                    setIsSuggestionsOpen(false);
+                  }
                 }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey) stopTyping();

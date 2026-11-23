@@ -27,6 +27,7 @@ const config = {
   model: 'gemma4:latest',
   embeddingModel: 'embeddinggemma:300m',
   embeddingDimensions: 768,
+  translationModel: 'qwen3:14b',
   suggestionsEnabled: true,
   autoReplyEnabled: false,
   ragEnabled: true,

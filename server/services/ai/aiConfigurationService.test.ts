@@ -26,6 +26,7 @@ const config = {
   model: 'chat',
   embeddingModel: 'embed-a',
   embeddingDimensions: 768,
+  translationModel: 'qwen3:14b',
   suggestionsEnabled: true,
   autoReplyEnabled: false,
   ragEnabled: true,

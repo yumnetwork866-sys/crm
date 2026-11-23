@@ -302,6 +302,7 @@ model AiConfiguration {
   model              String   @default("gemma4:latest")
   embeddingModel     String   @default("embeddinggemma:300m")
   embeddingDimensions Int     @default(768)
+  translationModel   String   @default("qwen3:14b")
   suggestionsEnabled Boolean  @default(true)
   autoReplyEnabled   Boolean  @default(false)
   ragEnabled         Boolean  @default(true)

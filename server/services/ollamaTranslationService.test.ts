@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isLikelyVietnamese, translateWithOllama } from './ollamaTranslationService';
+import {
+  isLikelyVietnamese,
+  normalizeTranslation,
+  translateWithOllama,
+} from './ollamaTranslationService';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -12,7 +16,24 @@ describe('translateWithOllama', () => {
     expect(isLikelyVietnamese('Berapa harga barang ini?')).toBe(false);
   });
 
-  it('calls translategemma:12b and returns only the normalized translation', async () => {
+  it('normalizes translation and filters conversational disclaimers', () => {
+    expect(normalizeTranslation('```json\n"Xin chào!"\n```')).toBe('Xin chào!');
+    expect(normalizeTranslation('bản dịch: Tiếp tục dùng serum thôi')).toBe(
+      'Tiếp tục dùng serum thôi',
+    );
+    expect(
+      normalizeTranslation(
+        'Vui lòng cung cấp thêm thông tin về serum để tôi có thể dịch chính xác hơn.',
+      ),
+    ).toBe('');
+    expect(
+      normalizeTranslation(
+        'Không có ngữ cảnh cụ thể, nên đây là một số khả năng dịch:\n* Nếu yang sama có nghĩa là: cùng nhau',
+      ),
+    ).toBe('cùng nhau');
+  });
+
+  it('calls qwen3:14b and returns only the normalized translation', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       message: { content: 'Translation: Xin chào!' },
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
@@ -23,14 +44,14 @@ describe('translateWithOllama', () => {
     expect(result).toEqual({
       translation: 'Xin chào!',
       targetLanguage: 'vi',
-      model: 'translategemma:12b',
+      model: 'qwen3:14b',
     });
     expect(fetchMock).toHaveBeenCalledOnce();
     const [, request] = fetchMock.mock.calls[0];
     const body = JSON.parse(String(request.body));
-    expect(body.model).toBe('translategemma:12b');
+    expect(body.model).toBe('qwen3:14b');
     expect(body.stream).toBe(false);
-    expect(body.messages[0].content).toContain('\n\nHello!');
+    expect(body.messages[0].content).toContain('Hello!');
   });
 
   it('rejects empty and oversized messages before calling Ollama', async () => {

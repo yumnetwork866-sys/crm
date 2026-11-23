@@ -11,6 +11,7 @@ export interface EmbeddingSettings {
 }
 export const DEFAULT_EMBEDDING_MODEL = 'embeddinggemma:300m';
 export const DEFAULT_EMBEDDING_DIMENSIONS = 768;
+export const DEFAULT_TRANSLATION_MODEL = 'qwen3:14b';
 
 export function getEffectiveOllamaUrl(customUrl?: string | null): string {
   const custom = customUrl?.trim();
@@ -62,6 +63,7 @@ export const getAiConfig = async () => {
       id: 'default',
       model: process.env.AI_CHAT_MODEL || 'gemma4:latest',
       embeddingModel: process.env.AI_EMBEDDING_MODEL?.trim() || DEFAULT_EMBEDDING_MODEL,
+      translationModel: process.env.OLLAMA_TRANSLATION_MODEL?.trim() || DEFAULT_TRANSLATION_MODEL,
     },
   });
   const configuredMinimum = Number(process.env.AI_EMBEDDING_MIN_SCORE || '0.55');
@@ -96,5 +98,21 @@ export async function getEmbeddingSettings(): Promise<EmbeddingSettings> {
       dimensions: DEFAULT_EMBEDDING_DIMENSIONS,
       ollamaUrl: null,
     };
+  }
+}
+
+export async function getTranslationModel(): Promise<string> {
+  try {
+    const config = await prisma.aiConfiguration.findUnique({
+      where: { id: 'default' },
+      select: { translationModel: true },
+    });
+    return (
+      config?.translationModel?.trim() ||
+      process.env.OLLAMA_TRANSLATION_MODEL?.trim() ||
+      DEFAULT_TRANSLATION_MODEL
+    );
+  } catch {
+    return process.env.OLLAMA_TRANSLATION_MODEL?.trim() || DEFAULT_TRANSLATION_MODEL;
   }
 }

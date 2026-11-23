@@ -65,7 +65,12 @@ export const MessageVirtualList: React.FC<MessageVirtualListProps> = ({
   isLoadingOlderMessages = false,
   autoTranslateEnabled = false,
 }) => {
-  const { translations, toggleTranslation, translateMessages } = useMessageTranslations();
+  const {
+    translations,
+    toggleTranslation,
+    translateMessages,
+    retranslateMessage,
+  } = useMessageTranslations();
 
   useEffect(() => {
     if (!autoTranslateEnabled) return;
@@ -199,6 +204,7 @@ export const MessageVirtualList: React.FC<MessageVirtualListProps> = ({
                       onRetryMessage={onRetryMessage}
                       translation={translations[msg.id]}
                       onToggleTranslation={toggleTranslation}
+                      onRetranslateMessage={retranslateMessage}
                     />
                   );
                 })}

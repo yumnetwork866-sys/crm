@@ -212,9 +212,10 @@ export async function translateChatMessage(req: Request, res: Response) {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const targetLanguage =
       typeof req.body?.targetLanguage === 'string' ? req.body.targetLanguage.trim() : 'vi';
+    const force = Boolean(req.body?.force);
     if (!messageId || !text) return res.status(400).json({ error: 'Thiếu tin nhắn cần dịch.' });
 
-    const result = await translateStoredMessage(messageId, targetLanguage);
+    const result = await translateStoredMessage(messageId, targetLanguage, force);
     return res.json({ success: true, ...result });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Lỗi khi dịch tin nhắn.';

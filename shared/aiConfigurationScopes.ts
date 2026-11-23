@@ -6,6 +6,7 @@ export interface ScopedAiConfiguration {
   apiKey?: string | null;
   ollamaUrl?: string | null;
   model: string;
+  translationModel?: string;
   suggestionsEnabled: boolean;
   autoReplyEnabled: boolean;
   instructions: string;
@@ -19,6 +20,7 @@ export const assistantConfigurationFields = [
   'apiKey',
   'ollamaUrl',
   'model',
+  'translationModel',
   'suggestionsEnabled',
   'autoReplyEnabled',
   'instructions',

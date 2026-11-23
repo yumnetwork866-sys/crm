@@ -85,6 +85,13 @@ export const aiConfigSchema = z.object({
     .max(100)
     .regex(/^[\w.:/-]+$/)
     .optional(),
+  translationModel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .regex(/^[\w.:/-]+$/)
+    .optional(),
   suggestionsEnabled: z.boolean(),
   autoReplyEnabled: z.boolean(),
   autoReplyPhoneUpdates: z.record(z.string().regex(/^\d{1,100}$/), z.boolean()).optional(),
@@ -118,6 +125,7 @@ export const assistantConfigSchema = aiConfigSchema.pick({
   apiKey: true,
   ollamaUrl: true,
   model: true,
+  translationModel: true,
   suggestionsEnabled: true,
   autoReplyEnabled: true,
   autoReplyPhoneUpdates: true,

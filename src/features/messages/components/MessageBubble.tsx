@@ -61,6 +61,7 @@ export interface MessageBubbleProps {
   onRetryMessage?: (messageId: string) => void;
   translation?: MessageTranslationState;
   onToggleTranslation: (message: CentralMessage) => void | Promise<void>;
+  onRetranslateMessage?: (message: CentralMessage) => void | Promise<void>;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -86,15 +87,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onRetryMessage: requestedRetryMessage,
   translation,
   onToggleTranslation,
+  onRetranslateMessage,
 }) => {
   const onRetryMessage = msg.errorCode === '131026' ? undefined : requestedRetryMessage;
   const isAgent = msg.sender === 'agent';
   const translatableText = getTranslatableMessageText(msg);
   const canTranslate = Boolean(msg.translatedContent) || Boolean(translatableText);
-  const isAgentTranslationVisible = isAgent && Boolean(translation?.isVisible);
-  const showTranslationBox = isAgent
-    ? Boolean(translation?.isLoading) || (isAgentTranslationVisible && Boolean(translation?.error || translation?.notice || translation?.text || msg.translatedContent))
-    : Boolean(translation?.isLoading || translation?.error || translation?.text || msg.translatedContent);
+  const isTranslationVisible = translation?.isVisible !== undefined
+    ? translation.isVisible
+    : (isAgent ? false : Boolean(msg.translatedContent));
+  const showTranslationBox = Boolean(translation?.isLoading) || (isTranslationVisible && Boolean(translation?.error || translation?.notice || translation?.text || msg.translatedContent));
   const isAiMessage = Boolean(
     msg.isAi
     || (msg.agentName && /trợ lý ai|ai assistant|yum assistant|^🤖/i.test(msg.agentName.trim()))
@@ -252,13 +254,17 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                void onToggleTranslation(msg);
+                if (onRetranslateMessage && (msg.translatedContent || translation?.text)) {
+                  void onRetranslateMessage(msg);
+                } else {
+                  void onToggleTranslation(msg);
+                }
               }}
               disabled={translation?.isLoading}
               className={`w-6 h-6 rounded-full text-[#667781] hover:text-[#111b21] hover:bg-[#f0f2f5] flex items-center justify-center transition cursor-pointer hover:scale-105 disabled:cursor-wait ${
-                isAgentTranslationVisible ? 'bg-[#e6f7f2] text-[#1fa855]' : ''
+                showTranslationBox ? 'bg-[#e6f7f2] text-[#1fa855]' : ''
               }`}
-              title={isAgentTranslationVisible ? 'Ẩn bản dịch' : 'Dịch sang tiếng Việt'}
+              title={msg.translatedContent || translation?.text ? 'Dịch lại tin nhắn' : 'Dịch sang tiếng Việt'}
               aria-label="Dịch tin nhắn"
             >
               {translation?.isLoading
@@ -683,7 +689,26 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   Không thể dịch tin nhắn
                 </span>
               ) : (
-                <div className="whitespace-pre-wrap wrap-break-word">{translation?.text || msg.translatedContent}</div>
+                <div className="group/trans flex items-start justify-between gap-1.5">
+                  <div className="whitespace-pre-wrap wrap-break-word flex-1">
+                    {translation?.text || msg.translatedContent}
+                  </div>
+                  {onRetranslateMessage && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onRetranslateMessage(msg);
+                      }}
+                      disabled={translation?.isLoading}
+                      title="Dịch lại tin nhắn"
+                      aria-label="Dịch lại tin nhắn"
+                      className="opacity-0 group-hover/trans:opacity-100 hover:opacity-100 transition p-0.5 rounded text-slate-400 hover:text-emerald-700 hover:bg-emerald-100/80 cursor-pointer shrink-0 disabled:opacity-40"
+                    >
+                      <TranslateIcon className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -723,6 +748,42 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         <div className={`ml-1.5 self-center flex items-center bg-white/90 backdrop-blur-xs border border-slate-200/90 rounded-full p-0.5 shadow-2xs transition-opacity duration-150 shrink-0 ${
           activeReactionPickerMsgId === msg.id ? 'opacity-100 z-30' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
         }`}>
+          {canTranslate && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onRetranslateMessage && (msg.translatedContent || translation?.text)) {
+                  void onRetranslateMessage(msg);
+                } else {
+                  void onToggleTranslation(msg);
+                }
+              }}
+              disabled={translation?.isLoading}
+              className={`w-6 h-6 rounded-full text-[#667781] hover:text-[#111b21] hover:bg-[#f0f2f5] flex items-center justify-center transition cursor-pointer hover:scale-105 disabled:cursor-wait ${
+                showTranslationBox ? 'bg-[#e6f7f2] text-[#1fa855]' : ''
+              }`}
+              title={msg.translatedContent || translation?.text ? 'Dịch lại tin nhắn' : 'Dịch sang tiếng Việt'}
+              aria-label="Dịch tin nhắn"
+            >
+              {translation?.isLoading
+                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                : <TranslateIcon className="w-3.5 h-3.5" />}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onReplyMessage(msg);
+            }}
+            className="w-6 h-6 rounded-full text-[#667781] hover:text-[#111b21] hover:bg-[#f0f2f5] flex items-center justify-center transition cursor-pointer hover:scale-105"
+            title="Trả lời tin nhắn này"
+          >
+            <Reply className="w-3.5 h-3.5 text-[#667781]" />
+          </button>
+
           <div className="relative">
             <button
               type="button"
@@ -739,20 +800,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             </button>
             {activeReactionPickerMsgId === msg.id && renderReactionPicker(false)}
           </div>
-
-
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onReplyMessage(msg);
-            }}
-            className="w-6 h-6 rounded-full text-[#667781] hover:text-[#111b21] hover:bg-[#f0f2f5] flex items-center justify-center transition cursor-pointer hover:scale-105"
-            title="Trả lời tin nhắn này"
-          >
-            <Reply className="w-3.5 h-3.5 text-[#667781]" />
-          </button>
         </div>
       )}
 

@@ -61,6 +61,7 @@ interface Configuration {
   effectiveOllamaUrl?: string;
   effectiveBaseUrl?: string;
   model: string;
+  translationModel?: string;
   embeddingModel: string;
   embeddingDimensions: number;
   reindexing?: boolean;
@@ -193,7 +194,7 @@ const tabs = [
   { id: 'assistant', label: 'Cấu hình', icon: Settings },
   { id: 'test', label: 'Thử AI', icon: FlaskConical },
   { id: 'knowledge', label: 'Kho kiến thức', icon: BookOpen },
-  { id: 'runs', label: 'Nhật ký', icon: Activity },
+  { id: 'runs', label: 'Logs', icon: Activity },
 ] as const;
 type Tab = (typeof tabs)[number]['id'];
 const dateLabel = (value: string) => new Date(value).toLocaleString('vi-VN');
@@ -1108,7 +1109,7 @@ export const AiManagementView: React.FC = () => {
                       </button>
                     </div>
 
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       {/* 1. Model Trả lời */}
                       <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-2.5">
                         <div className="flex items-center justify-between">
@@ -1140,6 +1141,49 @@ export const AiManagementView: React.FC = () => {
                         {models.data?.connected &&
                           !installedModels.includes(draft.model) && (
                             <p className="text-[11px] text-amber-700 font-medium">Model đang cấu hình không có trong danh sách từ Base URL.</p>
+                          )}
+                      </div>
+
+                      {/* 2. Model Dịch */}
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <label
+                            htmlFor="ai-translation-model"
+                            className="text-xs font-semibold text-slate-700"
+                          >
+                            Model dịch
+                          </label>
+                          <span className="text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200/60 px-1.5 py-0.5 rounded">
+                            Dịch thuật
+                          </span>
+                        </div>
+                        <div>
+                          <select
+                            id="ai-translation-model"
+                            form="ai-configuration-form"
+                            className={inputStyle}
+                            value={
+                              installedModels.includes(draft.translationModel || '')
+                                ? draft.translationModel
+                                : ''
+                            }
+                            disabled={!canManage || isSaving || installedModels.length === 0}
+                            onChange={(event) =>
+                              updateDraft({ translationModel: event.target.value })
+                            }
+                          >
+                            <option value="" disabled>{modelPlaceholder(installedModels)}</option>
+                            {installedModels.map((model) => (
+                              <option key={model} value={model}>{model}</option>
+                            ))}
+                          </select>
+                        </div>
+                        {models.data?.connected &&
+                          draft.translationModel &&
+                          !installedModels.includes(draft.translationModel) && (
+                            <p className="text-[11px] text-amber-700 font-medium">
+                              Model đang cấu hình không có trong danh sách từ Base URL.
+                            </p>
                           )}
                       </div>
 
@@ -1892,7 +1936,7 @@ export const AiManagementView: React.FC = () => {
             </button>
           </div>
           {runs.isPending ? (
-            <p className="py-12 text-center text-sm text-slate-500">Đang tải nhật ký…</p>
+            <p className="py-12 text-center text-sm text-slate-500">Đang tải logs…</p>
           ) : runs.isError ? (
             <p role="alert" className="py-8 text-sm text-rose-700">
               {messageOf(runs.error)}

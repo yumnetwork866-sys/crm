@@ -160,14 +160,18 @@ export function useMessageTranslations() {
       const persistedText = current?.text || message.translatedContent || undefined;
       if (current?.isLoading) return;
       if (persistedText) {
-        setTranslations((previous) => ({
-          ...previous,
-          [message.id]: {
-            text: persistedText,
-            isLoading: false,
-            isVisible: !(previous[message.id]?.isVisible ?? false),
-          },
-        }));
+        setTranslations((previous) => {
+          const currentVisible =
+            previous[message.id]?.isVisible ?? (message.sender === 'customer');
+          return {
+            ...previous,
+            [message.id]: {
+              text: persistedText,
+              isLoading: false,
+              isVisible: !currentVisible,
+            },
+          };
+        });
         return;
       }
       await translateMessage(message);
@@ -175,5 +179,70 @@ export function useMessageTranslations() {
     [translateMessage],
   );
 
-  return { translations, toggleTranslation, translateMessage, translateMessages };
+  const retranslateMessage = useCallback(
+    async (message: CentralMessage) => {
+      const text = getTranslatableMessageText(message);
+      if (!text) return;
+      if (inFlightIdsRef.current.has(message.id)) return;
+
+      inFlightIdsRef.current.add(message.id);
+      setTranslations((prev) => ({
+        ...prev,
+        [message.id]: { isLoading: true, isVisible: true, error: undefined, notice: undefined },
+      }));
+
+      const requestVersion = (requestVersionsRef.current[message.id] || 0) + 1;
+      requestVersionsRef.current[message.id] = requestVersion;
+
+      try {
+        const response = await api.post<TranslateMessageResponse>('/meta/messages/translate', {
+          messageId: message.id,
+          text,
+          targetLanguage: 'vi',
+          force: true,
+        });
+
+        if (requestVersionsRef.current[message.id] !== requestVersion) return;
+
+        if (response.alreadyTargetLanguage) {
+          setTranslations((prev) => ({
+            ...prev,
+            [message.id]: {
+              isLoading: false,
+              isVisible: true,
+              notice: 'Tin nhắn đã là tiếng Việt.',
+            },
+          }));
+        } else if (response.translation) {
+          message.translatedContent = response.translation;
+          message.translatedLanguage = 'vi';
+          setTranslations((prev) => ({
+            ...prev,
+            [message.id]: { text: response.translation, isLoading: false, isVisible: true },
+          }));
+        }
+      } catch (error) {
+        if (requestVersionsRef.current[message.id] !== requestVersion) return;
+        setTranslations((prev) => ({
+          ...prev,
+          [message.id]: {
+            isLoading: false,
+            isVisible: true,
+            error: error instanceof Error ? error.message : 'Không thể dịch tin nhắn.',
+          },
+        }));
+      } finally {
+        inFlightIdsRef.current.delete(message.id);
+      }
+    },
+    [],
+  );
+
+  return {
+    translations,
+    toggleTranslation,
+    translateMessage,
+    translateMessages,
+    retranslateMessage,
+  };
 }

@@ -25,6 +25,9 @@ describe('native AI contracts and knowledge indexing', () => {
       assistantConfigSchema.parse({ ...assistant, ragEnabled: false, embeddingModel: 'other' }),
     ).toEqual(assistant);
     expect(
+      assistantConfigSchema.parse({ ...assistant, translationModel: 'qwen3:14b' }),
+    ).toEqual({ ...assistant, translationModel: 'qwen3:14b' });
+    expect(
       ragConfigSchema.parse({
         ragEnabled: true,
         model: 'other',

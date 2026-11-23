@@ -63,14 +63,15 @@ const inFlight = new Map<string, Promise<StoredTranslationResult>>();
 export function translateStoredMessage(
   messageId: string,
   targetLanguage = 'vi',
+  force = false,
 ): Promise<StoredTranslationResult> {
-  const key = JSON.stringify([messageId, targetLanguage]);
+  const key = JSON.stringify([messageId, targetLanguage, force]);
   const existing = inFlight.get(key);
   if (existing) return existing;
   const work = translationTail.then(async (): Promise<StoredTranslationResult> => {
     const message = await prisma.whatsAppMessage.findUnique({ where: { id: messageId } });
     if (!message) throw new MessageTranslationError('Không tìm thấy tin nhắn.', 404);
-    if (message.translatedContent && message.translatedLanguage === targetLanguage) {
+    if (!force && message.translatedContent && message.translatedLanguage === targetLanguage) {
       return {
         translation: message.translatedContent,
         targetLanguage,
