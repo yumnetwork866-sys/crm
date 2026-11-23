@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, Image as ImageIcon, Loader2, Mic, Plus, Reply, Smile } from 'lucide-react';
+import { Eye, EyeOff, Image as ImageIcon, Loader2, Mic, Plus, Reply, RotateCw, Smile } from 'lucide-react';
 import type { AppUser, CentralMessage, Customer } from '../../../types';
 import { EmojiPicker } from '../../../components/Common/EmojiPicker';
 import { MessageDeliveryStatusIcon } from '../../../components/Messages/MessageDeliveryStatusIcon';
@@ -97,6 +97,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     ? translation.isVisible
     : (isAgent ? false : Boolean(msg.translatedContent));
   const showTranslationBox = Boolean(translation?.isLoading) || (isTranslationVisible && Boolean(translation?.error || translation?.notice || translation?.text || msg.translatedContent));
+  const hasExistingTranslation = Boolean(translation?.text || msg.translatedContent);
   const isAiMessage = Boolean(
     msg.isAi
     || (msg.agentName && /trợ lý ai|ai assistant|yum assistant|^🤖/i.test(msg.agentName.trim()))
@@ -254,22 +255,28 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                if (onRetranslateMessage && (msg.translatedContent || translation?.text)) {
-                  void onRetranslateMessage(msg);
-                } else {
-                  void onToggleTranslation(msg);
-                }
+                void onToggleTranslation(msg);
               }}
               disabled={translation?.isLoading}
               className={`w-6 h-6 rounded-full text-[#667781] hover:text-[#111b21] hover:bg-[#f0f2f5] flex items-center justify-center transition cursor-pointer hover:scale-105 disabled:cursor-wait ${
                 showTranslationBox ? 'bg-[#e6f7f2] text-[#1fa855]' : ''
               }`}
-              title={msg.translatedContent || translation?.text ? 'Dịch lại tin nhắn' : 'Dịch sang tiếng Việt'}
-              aria-label="Dịch tin nhắn"
+              title={
+                showTranslationBox
+                  ? 'Ẩn bản dịch'
+                  : hasExistingTranslation
+                    ? 'Hiện bản dịch'
+                    : 'Dịch sang tiếng Việt'
+              }
+              aria-label={showTranslationBox ? 'Ẩn bản dịch' : 'Dịch tin nhắn'}
             >
-              {translation?.isLoading
-                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                : <TranslateIcon className="w-3.5 h-3.5" />}
+              {translation?.isLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : showTranslationBox ? (
+                <EyeOff className="w-3.5 h-3.5" />
+              ) : (
+                <TranslateIcon className="w-3.5 h-3.5" />
+              )}
             </button>
           )}
 
@@ -693,21 +700,35 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   <div className="whitespace-pre-wrap wrap-break-word flex-1">
                     {translation?.text || msg.translatedContent}
                   </div>
-                  {onRetranslateMessage && (
+                  <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover/trans:opacity-100 hover:opacity-100 transition">
+                    {onRetranslateMessage && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void onRetranslateMessage(msg);
+                        }}
+                        disabled={translation?.isLoading}
+                        title="Dịch lại tin nhắn"
+                        aria-label="Dịch lại tin nhắn"
+                        className="p-0.5 rounded text-slate-400 hover:text-emerald-700 hover:bg-emerald-100/80 cursor-pointer disabled:opacity-40"
+                      >
+                        <RotateCw className="w-3 h-3" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void onRetranslateMessage(msg);
+                        void onToggleTranslation(msg);
                       }}
-                      disabled={translation?.isLoading}
-                      title="Dịch lại tin nhắn"
-                      aria-label="Dịch lại tin nhắn"
-                      className="opacity-0 group-hover/trans:opacity-100 hover:opacity-100 transition p-0.5 rounded text-slate-400 hover:text-emerald-700 hover:bg-emerald-100/80 cursor-pointer shrink-0 disabled:opacity-40"
+                      title="Ẩn bản dịch"
+                      aria-label="Ẩn bản dịch"
+                      className="p-0.5 rounded text-slate-400 hover:text-emerald-700 hover:bg-emerald-100/80 cursor-pointer"
                     >
-                      <TranslateIcon className="w-3 h-3" />
+                      <EyeOff className="w-3 h-3" />
                     </button>
-                  )}
+                  </div>
                 </div>
               )}
             </div>
@@ -753,22 +774,28 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                if (onRetranslateMessage && (msg.translatedContent || translation?.text)) {
-                  void onRetranslateMessage(msg);
-                } else {
-                  void onToggleTranslation(msg);
-                }
+                void onToggleTranslation(msg);
               }}
               disabled={translation?.isLoading}
               className={`w-6 h-6 rounded-full text-[#667781] hover:text-[#111b21] hover:bg-[#f0f2f5] flex items-center justify-center transition cursor-pointer hover:scale-105 disabled:cursor-wait ${
                 showTranslationBox ? 'bg-[#e6f7f2] text-[#1fa855]' : ''
               }`}
-              title={msg.translatedContent || translation?.text ? 'Dịch lại tin nhắn' : 'Dịch sang tiếng Việt'}
-              aria-label="Dịch tin nhắn"
+              title={
+                showTranslationBox
+                  ? 'Ẩn bản dịch'
+                  : hasExistingTranslation
+                    ? 'Hiện bản dịch'
+                    : 'Dịch sang tiếng Việt'
+              }
+              aria-label={showTranslationBox ? 'Ẩn bản dịch' : 'Dịch tin nhắn'}
             >
-              {translation?.isLoading
-                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                : <TranslateIcon className="w-3.5 h-3.5" />}
+              {translation?.isLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : showTranslationBox ? (
+                <EyeOff className="w-3.5 h-3.5" />
+              ) : (
+                <TranslateIcon className="w-3.5 h-3.5" />
+              )}
             </button>
           )}
 

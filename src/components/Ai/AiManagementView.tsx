@@ -45,6 +45,7 @@ import { ActionToast } from '../Common/ActionToast';
 import { KnowledgeDocumentDetail } from './KnowledgeDocumentDetail';
 import { KnowledgeRetrievalSettings } from './KnowledgeRetrievalSettings';
 import type { RetrievalSettings } from '../../../shared/knowledgeRetrievalSettings';
+import type { OrchestraSettings } from '../../../shared/aiOrchestraSettings';
 import { KnowledgeDocumentEditor, type KnowledgeDraft } from './KnowledgeDocumentEditor';
 import { defaultChunkSettings, type KnowledgeReindexRequest } from '../../../shared/knowledgeChunking';
 import type { AiTraceStep } from '../../../shared/aiTrace';
@@ -541,6 +542,7 @@ export const AiManagementView: React.FC = () => {
     );
   };
   const [draft, setDraft] = useState<Configuration | null>(null);
+  const [orchestraDraft, setOrchestraDraft] = useState<OrchestraSettings | null>(null);
   const [assistantDirty, setAssistantDirty] = useState(false);
   const [ragDirty, setRagDirty] = useState(false);
   const [isEditingSystemPrompt, setIsEditingSystemPrompt] = useState(false);
@@ -1935,7 +1937,9 @@ export const AiManagementView: React.FC = () => {
         </div>
       )}
 
-      {tab === 'orchestra' && <AiOrchestraPanel canManage={canManage} />}
+      {tab === 'orchestra' && (
+        <AiOrchestraPanel canManage={canManage} draft={orchestraDraft} setDraft={setOrchestraDraft} />
+      )}
 
       {tab === 'test' && (
         <div className="grid gap-4 lg:h-[calc(100dvh-240px)] lg:min-h-[520px] lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.9fr)]">

@@ -2,7 +2,6 @@ import { prisma } from '../../lib/prisma';
 import { createLogger } from '../../lib/logger';
 import {
   type AutoLearningSettings,
-  type ScenarioFlow,
 } from '../../../shared/aiOrchestraSettings';
 import { defaultChunkSettings, splitKnowledge } from '../../../shared/knowledgeChunking';
 import { scheduleKnowledgeIndex } from './knowledgeIndexer';
@@ -27,59 +26,7 @@ export function maskPII(text: string): string {
     });
 }
 
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function hasKeywordMatch(text: string, trigger: string): boolean {
-  const t = trigger.trim().toLowerCase();
-  if (!t) return false;
-  if (t.length <= 3) {
-    const regex = new RegExp(`(?:^|[\\s.,!?;/\\-])${escapeRegExp(t)}(?:$|[\\s.,!?;/\\-])`, 'i');
-    return regex.test(text);
-  }
-  return text.includes(t);
-}
-
-/** Matches incoming message against prioritized scenarios */
-export function matchScenario(
-  input: {
-    incomingText: string;
-    isFirstMessage?: boolean;
-    brandName?: string;
-  },
-  scenarios: ScenarioFlow[],
-): ScenarioFlow | null {
-  const activeScenarios = scenarios
-    .filter((s) => s.enabled)
-    .sort((a, b) => a.priority - b.priority);
-
-  const textLower = input.incomingText.trim().toLowerCase();
-
-  for (const scenario of activeScenarios) {
-    if (scenario.triggerType === 'complaint') {
-      const isComplaint = scenario.triggers.some((trigger) =>
-        hasKeywordMatch(textLower, trigger),
-      );
-      if (isComplaint) return scenario;
-    } else if (scenario.triggerType === 'first_message') {
-      if (input.isFirstMessage) return scenario;
-      const isGreeting = scenario.triggers.some((trigger) =>
-        hasKeywordMatch(textLower, trigger),
-      );
-      if (isGreeting) return scenario;
-    } else if (scenario.triggerType === 'keyword') {
-      const hasKeyword = scenario.triggers.some((trigger) =>
-        hasKeywordMatch(textLower, trigger),
-      );
-      if (hasKeyword) return scenario;
-    } else if (scenario.triggerType === 'fallback') {
-      return scenario;
-    }
-  }
-
-  return null;
-}
+export { matchScenario } from '../../../shared/aiOrchestraSettings';
 
 export interface AutoLearnedInsightItem {
   id: string;

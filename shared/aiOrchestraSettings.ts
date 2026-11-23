@@ -1,15 +1,7 @@
-export type ScenarioTriggerType =
-  | 'intent'
-  | 'keyword'
-  | 'first_message'
-  | 'complaint'
-  | 'fallback';
+export type ScenarioTriggerType = 'intent' | 'keyword' | 'first_message' | 'complaint' | 'fallback';
 
 export type ScenarioActionType =
-  | 'reply_template'
-  | 'prompt_override'
-  | 'escalate_human'
-  | 'rag_knowledge';
+  'reply_template' | 'prompt_override' | 'escalate_human' | 'rag_knowledge';
 
 export interface ScenarioFlow {
   id: string;
@@ -34,9 +26,67 @@ export interface AutoLearningSettings {
   schedule: 'realtime' | 'nightly';
 }
 
+export interface CanvasNodePosition {
+  x: number;
+  y: number;
+}
+
 export interface OrchestraSettings {
   autoLearning: AutoLearningSettings;
   scenarios: ScenarioFlow[];
+  canvasPositions?: Record<string, CanvasNodePosition>;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasKeywordMatch(text: string, trigger: string): boolean {
+  const t = trigger.trim().toLowerCase();
+  if (!t) return false;
+  if (t.length <= 3) {
+    const regex = new RegExp(`(?:^|[\\s.,!?;/\\-])${escapeRegExp(t)}(?:$|[\\s.,!?;/\\-])`, 'i');
+    return regex.test(text);
+  }
+  return text.includes(t);
+}
+
+/** Matches incoming message against prioritized scenarios */
+export function matchScenario(
+  input: {
+    incomingText: string;
+    isFirstMessage?: boolean;
+    brandName?: string;
+    intent?: string;
+  },
+  scenarios: ScenarioFlow[],
+): ScenarioFlow | null {
+  const activeScenarios = scenarios
+    .filter((s) => s.enabled)
+    .sort((a, b) => a.priority - b.priority);
+
+  const textLower = input.incomingText.trim().toLowerCase();
+  const intent = input.intent?.trim().toLowerCase();
+
+  for (const scenario of activeScenarios) {
+    if (scenario.triggerType === 'intent') {
+      if (intent && scenario.triggers.some((trigger) => trigger.trim().toLowerCase() === intent)) {
+        return scenario;
+      }
+    } else if (scenario.triggerType === 'complaint') {
+      const isComplaint = scenario.triggers.some((trigger) => hasKeywordMatch(textLower, trigger));
+      if (isComplaint) return scenario;
+    } else if (scenario.triggerType === 'first_message') {
+      if (input.isFirstMessage) return scenario;
+      const isGreeting = scenario.triggers.some((trigger) => hasKeywordMatch(textLower, trigger));
+      if (isGreeting) return scenario;
+    } else if (scenario.triggerType === 'keyword') {
+      const hasKeyword = scenario.triggers.some((trigger) => hasKeywordMatch(textLower, trigger));
+      if (hasKeyword) return scenario;
+    }
+  }
+
+  return activeScenarios.find((scenario) => scenario.triggerType === 'fallback') ?? null;
 }
 
 export const defaultAutoLearningSettings: AutoLearningSettings = {
@@ -131,12 +181,14 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
   }
 
   const raw = input as Record<string, any>;
-  const rawLearning = typeof raw.autoLearning === 'object' && raw.autoLearning !== null
-    ? raw.autoLearning
-    : {};
+  const rawLearning =
+    typeof raw.autoLearning === 'object' && raw.autoLearning !== null ? raw.autoLearning : {};
 
   const autoLearning: AutoLearningSettings = {
-    enabled: typeof rawLearning.enabled === 'boolean' ? rawLearning.enabled : defaultAutoLearningSettings.enabled,
+    enabled:
+      typeof rawLearning.enabled === 'boolean'
+        ? rawLearning.enabled
+        : defaultAutoLearningSettings.enabled,
     minQualityScore:
       typeof rawLearning.minQualityScore === 'number' &&
       rawLearning.minQualityScore >= 1 &&
@@ -157,51 +209,89 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
       typeof rawLearning.autoApprove === 'boolean'
         ? rawLearning.autoApprove
         : defaultAutoLearningSettings.autoApprove,
-    schedule:
-      rawLearning.schedule === 'nightly' ? 'nightly' : 'realtime',
+    schedule: rawLearning.schedule === 'nightly' ? 'nightly' : 'realtime',
   };
 
   let scenarios: ScenarioFlow[] = defaultScenarios;
-  if (Array.isArray(raw.scenarios) && raw.scenarios.length > 0) {
-    scenarios = raw.scenarios.map((item: any, index: number): ScenarioFlow => {
-      const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `scenario_${index + 1}`;
-      const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : `Kịch bản ${index + 1}`;
-      const description = typeof item.description === 'string' ? item.description.trim() : '';
-      const enabled = typeof item.enabled === 'boolean' ? item.enabled : true;
-      const validTriggers: ScenarioTriggerType[] = ['intent', 'keyword', 'first_message', 'complaint', 'fallback'];
-      const triggerType: ScenarioTriggerType = validTriggers.includes(item.triggerType)
-        ? item.triggerType
-        : 'keyword';
-      const triggers = Array.isArray(item.triggers)
-        ? item.triggers.filter((t: any) => typeof t === 'string' && t.trim()).map((t: string) => t.trim().toLowerCase())
-        : [];
-      const validActions: ScenarioActionType[] = ['reply_template', 'prompt_override', 'escalate_human', 'rag_knowledge'];
-      const actionType: ScenarioActionType = validActions.includes(item.actionType)
-        ? item.actionType
-        : 'prompt_override';
-      const replyTemplate = typeof item.replyTemplate === 'string' ? item.replyTemplate : undefined;
-      const promptOverride = typeof item.promptOverride === 'string' ? item.promptOverride : undefined;
-      const escalateMessage = typeof item.escalateMessage === 'string' ? item.escalateMessage : undefined;
-      const priority = typeof item.priority === 'number' ? item.priority : index + 1;
+  if (Array.isArray(raw.scenarios)) {
+    scenarios = raw.scenarios
+      .filter((item) => item && typeof item === 'object')
+      .map((item: any, index: number): ScenarioFlow => {
+        const id =
+          typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `scenario_${index + 1}`;
+        const name =
+          typeof item.name === 'string' && item.name.trim()
+            ? item.name.trim()
+            : `Kịch bản ${index + 1}`;
+        const description = typeof item.description === 'string' ? item.description.trim() : '';
+        const enabled = typeof item.enabled === 'boolean' ? item.enabled : true;
+        const validTriggers: ScenarioTriggerType[] = [
+          'intent',
+          'keyword',
+          'first_message',
+          'complaint',
+          'fallback',
+        ];
+        const triggerType: ScenarioTriggerType = validTriggers.includes(item.triggerType)
+          ? item.triggerType
+          : 'keyword';
+        const triggers = Array.isArray(item.triggers)
+          ? item.triggers
+              .filter((t: any) => typeof t === 'string' && t.trim())
+              .map((t: string) => t.trim().toLowerCase())
+          : [];
+        const validActions: ScenarioActionType[] = [
+          'reply_template',
+          'prompt_override',
+          'escalate_human',
+          'rag_knowledge',
+        ];
+        const actionType: ScenarioActionType = validActions.includes(item.actionType)
+          ? item.actionType
+          : 'prompt_override';
+        const replyTemplate =
+          typeof item.replyTemplate === 'string' ? item.replyTemplate : undefined;
+        const promptOverride =
+          typeof item.promptOverride === 'string' ? item.promptOverride : undefined;
+        const escalateMessage =
+          typeof item.escalateMessage === 'string' ? item.escalateMessage : undefined;
+        const priority = Number.isFinite(item.priority) ? item.priority : index + 1;
 
-      return {
-        id,
-        name,
-        description,
-        enabled,
-        triggerType,
-        triggers,
-        actionType,
-        replyTemplate,
-        promptOverride,
-        escalateMessage,
-        priority,
-      };
-    });
+        return {
+          id,
+          name,
+          description,
+          enabled,
+          triggerType,
+          triggers,
+          actionType,
+          replyTemplate,
+          promptOverride,
+          escalateMessage,
+          priority,
+        };
+      });
   }
 
   return {
     autoLearning,
     scenarios,
+    canvasPositions:
+      raw.canvasPositions && typeof raw.canvasPositions === 'object'
+        ? Object.fromEntries(
+            Object.entries(raw.canvasPositions)
+              .filter(
+                ([, pos]: [string, any]) =>
+                  pos &&
+                  typeof pos === 'object' &&
+                  Number.isFinite(pos.x) &&
+                  Number.isFinite(pos.y),
+              )
+              .map(([key, pos]: [string, any]) => [
+                key,
+                { x: Math.round(pos.x), y: Math.round(pos.y) },
+              ]),
+          )
+        : undefined,
   };
 }
