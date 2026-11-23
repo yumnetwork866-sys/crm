@@ -25,11 +25,13 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Workflow,
   X,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { AiManagementPanel } from '../UserManagement/AiManagementPanel';
+import { AiOrchestraPanel } from './AiOrchestraPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import { Permission } from '../../lib/permissions';
 import { api, ApiError } from '../../utils/apiClient';
@@ -205,8 +207,9 @@ const blankDocument: KnowledgeDraft = {
 };
 const tabs = [
   { id: 'assistant', label: 'Cấu hình', icon: Settings },
-  { id: 'test', label: 'Thử AI', icon: FlaskConical },
+  { id: 'orchestra', label: 'Orchestra', icon: Workflow },
   { id: 'knowledge', label: 'Kho kiến thức', icon: BookOpen },
+  { id: 'test', label: 'Thử AI', icon: FlaskConical },
   { id: 'runs', label: 'Logs', icon: Activity },
 ] as const;
 type Tab = (typeof tabs)[number]['id'];
@@ -1931,6 +1934,8 @@ export const AiManagementView: React.FC = () => {
           )}
         </div>
       )}
+
+      {tab === 'orchestra' && <AiOrchestraPanel canManage={canManage} />}
 
       {tab === 'test' && (
         <div className="grid gap-4 lg:h-[calc(100dvh-240px)] lg:min-h-[520px] lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.9fr)]">

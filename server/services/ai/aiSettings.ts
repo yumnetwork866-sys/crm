@@ -3,6 +3,9 @@ import {
   defaultRetrievalSettings,
   resolveRetrievalSettings,
 } from '../../../shared/knowledgeRetrievalSettings';
+import {
+  resolveOrchestraSettings,
+} from '../../../shared/aiOrchestraSettings';
 
 export interface EmbeddingSettings {
   model: string;
@@ -78,6 +81,7 @@ export const getAiConfig = async () => {
           ? configuredMinimum
           : 0.55,
     }),
+    orchestraSettings: resolveOrchestraSettings(config.orchestraSettings),
   };
 };
 export async function getEmbeddingSettings(): Promise<EmbeddingSettings> {

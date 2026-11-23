@@ -310,6 +310,7 @@ model AiConfiguration {
   instructions       String   @default("")
   systemPromptTemplate String?
   retrievalSettings Json @default("{}")
+  orchestraSettings Json @default("{}")
   updatedAt          DateTime @updatedAt
 }
 

@@ -31,6 +31,15 @@ import {
   retrievalSettingsSchema,
   splitKnowledge,
 } from '../services/ai/contracts';
+import {
+  resolveOrchestraSettings,
+} from '../../shared/aiOrchestraSettings';
+import {
+  listAutoLearnedInsights,
+  toggleAutoLearnedInsight,
+  deleteAutoLearnedInsight,
+  scanAndLearnFromRecentChats,
+} from '../services/ai/autoLearningService';
 import { saveAiConfiguration } from '../services/ai/aiConfigurationService';
 import { scheduleKnowledgeIndex } from '../services/ai/knowledgeIndexer';
 import { realtimeHub } from '../services/realtimeHub';
@@ -168,6 +177,65 @@ router.put('/retrieval-settings', requirePermission(Permission.AI_MANAGE), async
     clearAiCache();
     realtimeHub.broadcast('ai:status', { scope: 'global' });
     return res.json({ retrievalSettings: resolveRetrievalSettings(config.retrievalSettings) });
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+router.get('/orchestra', async (_req, res) => {
+  try {
+    const config = await getAiConfig();
+    return res.json({ orchestraSettings: config.orchestraSettings });
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+router.put('/orchestra', requirePermission(Permission.AI_MANAGE), async (req, res) => {
+  try {
+    const resolved = resolveOrchestraSettings(req.body);
+    const config = await prisma.aiConfiguration.update({
+      where: { id: 'default' },
+      data: { orchestraSettings: resolved as unknown as Prisma.InputJsonValue },
+    });
+    clearAiCache();
+    realtimeHub.broadcast('ai:status', { scope: 'global' });
+    return res.json({ orchestraSettings: resolveOrchestraSettings(config.orchestraSettings) });
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+router.get('/orchestra/insights', async (_req, res) => {
+  try {
+    const items = await listAutoLearnedInsights();
+    return res.json({ items });
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+router.patch('/orchestra/insights/:id', requirePermission(Permission.AI_MANAGE), async (req, res) => {
+  try {
+    const { enabled } = req.body;
+    if (typeof enabled !== 'boolean') {
+      return res.status(400).json({ error: 'Tham số enabled phải là boolean' });
+    }
+    const item = await toggleAutoLearnedInsight(String(req.params.id), enabled);
+    return res.json({ success: true, item });
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+router.delete('/orchestra/insights/:id', requirePermission(Permission.AI_MANAGE), async (req, res) => {
+  try {
+    await deleteAutoLearnedInsight(String(req.params.id));
+    return res.json({ success: true });
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+router.post('/orchestra/learn-now', requirePermission(Permission.AI_MANAGE), async (_req, res) => {
+  try {
+    const config = await getAiConfig();
+    const result = await scanAndLearnFromRecentChats(config.orchestraSettings.autoLearning);
+    return res.json({ success: true, ...result });
   } catch (error) {
     return failure(res, error);
   }

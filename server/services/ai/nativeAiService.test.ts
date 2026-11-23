@@ -35,6 +35,7 @@ const config = {
   instructions: '',
   systemPromptTemplate: null,
   retrievalSettings: {},
+  orchestraSettings: {},
   updatedAt: new Date('2026-11-13'),
 };
 const source = {

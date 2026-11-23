@@ -34,6 +34,7 @@ const config = {
   instructions: '',
   systemPromptTemplate: null,
   retrievalSettings: {},
+  orchestraSettings: {},
   updatedAt: new Date(),
 };
 const input = {
