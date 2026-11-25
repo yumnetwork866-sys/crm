@@ -1,14 +1,19 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { Ref } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeft,
+  ArrowUpRight,
   BookOpen,
   Brain,
   Check,
   Copy,
   GitBranch,
   MessageSquare,
+  PanelRight,
   Play,
   RotateCcw,
+  Search,
   Sparkles,
   Trash2,
   UserRound,
@@ -26,8 +31,9 @@ import type {
 } from '../../../shared/aiOrchestraSettings';
 import { api, ApiError } from '../../utils/apiClient';
 import { ActionToast } from '../Common/ActionToast';
-import { AiOrchestraCanvas } from './AiOrchestraCanvas';
+import { AiOrchestraCanvas, orchestraNodeHeight, orchestraRouterHeight } from './AiOrchestraCanvas';
 import type { OrchestraNode } from './AiOrchestraCanvas';
+import { AiOrchestraAddNode, normalizeNodeSearch } from './AiOrchestraAddNode';
 
 interface AutoLearnedItem {
   id: string;
@@ -53,6 +59,8 @@ const triggerLabels: Record<ScenarioTriggerType, string> = {
 const actionDetails = {
   prompt_override: {
     label: 'Chỉ dẫn cho AI',
+    description: 'Bổ sung hướng dẫn phản hồi cho AI.',
+    keywords: 'LLM prompt',
     field: 'promptOverride',
     fieldLabel: 'Chỉ dẫn bổ sung',
     icon: Sparkles,
@@ -60,6 +68,8 @@ const actionDetails = {
   },
   reply_template: {
     label: 'Trả lời theo mẫu',
+    description: 'Dùng câu trả lời soạn sẵn.',
+    keywords: 'reply template',
     field: 'replyTemplate',
     fieldLabel: 'Nội dung mẫu',
     icon: MessageSquare,
@@ -67,6 +77,8 @@ const actionDetails = {
   },
   escalate_human: {
     label: 'Chuyển nhân viên',
+    description: 'Định tuyến cuộc trò chuyện sang nhân viên.',
+    keywords: 'handoff',
     field: 'escalateMessage',
     fieldLabel: 'Tin nhắn chuyển giao',
     icon: UserRound,
@@ -74,6 +86,8 @@ const actionDetails = {
   },
   rag_knowledge: {
     label: 'Tra cứu kho kiến thức',
+    description: 'Tìm thông tin trong kho kiến thức.',
+    keywords: 'RAG knowledge retrieval',
     field: null,
     fieldLabel: '',
     icon: BookOpen,
@@ -97,8 +111,8 @@ const button =
   'inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-45';
 const primary =
   'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold !text-white text-white shadow-xs hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-45';
-const modeButton =
-  'inline-flex min-h-10 items-center gap-1.5 border-b-2 border-transparent px-1 text-xs font-semibold text-slate-500 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-pressed:border-indigo-600 aria-pressed:text-indigo-600';
+const iconButton =
+  'inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-indigo-600';
 const input =
   'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-800 outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 disabled:bg-slate-50';
 const fieldLabel = 'grid gap-1.5 text-xs font-medium text-slate-700';
@@ -124,6 +138,12 @@ export function AiOrchestraPanel({
   const [activeId, selectNode] = useState(routerId);
   const [layoutVersion, resetViewport] = useState(0);
   const [panel, setPanel] = useState<'settings' | 'preview'>('settings');
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [focusRequest, requestFocus] = useState<{ id: string } | null>(null);
+  const navigatorDialog = useRef<HTMLDialogElement>(null);
+  const workspace = useRef<HTMLDivElement>(null);
+  const inspectorBody = useRef<HTMLDivElement>(null);
+  const inspectorId = useId();
   const [run, setRun] = useState<{ matched: ScenarioFlow | null } | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const learningDialog = useRef<HTMLDialogElement>(null);
@@ -175,6 +195,13 @@ export function AiOrchestraPanel({
     onError: (error) => notifyError(error, 'Không thể cập nhật mục kiến thức.'),
   });
 
+  useEffect(() => {
+    inspectorBody.current?.scrollTo(0, 0);
+    if (inspectorOpen && panel === 'preview' && window.matchMedia('(max-width: 1023px)').matches) {
+      document.getElementById(inspectorId)?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeId, inspectorId, inspectorOpen, panel]);
+
   const current = draft ?? settingsQuery.data;
   if (!current) {
     return (
@@ -225,7 +252,10 @@ export function AiOrchestraPanel({
       detail: `${scenarios.filter((item) => item.enabled).length} kịch bản đang bật`,
       icon: GitBranch,
       iconClass: 'bg-blue-50 text-blue-700',
-      position: canvasPositions[routerId] ?? { x: 277, y: middle },
+      position: canvasPositions[routerId] ?? {
+        x: 277,
+        y: middle + (orchestraNodeHeight - orchestraRouterHeight(ordered.length)) / 2,
+      },
     },
     ...ordered.map((item, index): OrchestraNode => {
       const id = scenarioNodeId(item.id);
@@ -245,29 +275,41 @@ export function AiOrchestraPanel({
     }),
   ];
 
+  const selectedNode = nodes.find(({ id }) => id === selectedId) ?? nodes[1];
+
   function updateScenarios(next: ScenarioFlow[]) {
     setDraft({ ...current, autoLearning, scenarios: next, canvasPositions });
     setRun(null);
   }
 
-  function addScenario(source?: ScenarioFlow) {
+  function openNode(id: string, locate = false) {
+    selectNode(id);
+    setPanel('settings');
+    setInspectorOpen(true);
+    if (locate) requestFocus({ id });
+  }
+
+  function addScenario(actionType: ScenarioActionType, source?: ScenarioFlow) {
     const id = `custom_${globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)}`;
     const priority = scenarios.reduce((max, item) => Math.max(max, item.priority), 0) + 1;
+    const baseName = source ? `${source.name} (bản sao)` : actionDetails[actionType].label;
+    const names = new Set(scenarios.map((scenario) => scenario.name));
+    let name: string = baseName;
+    for (let suffix = 2; names.has(name); suffix++) name = `${baseName} ${suffix}`;
     const next: ScenarioFlow = source
-      ? { ...source, id, priority, name: `${source.name} (bản sao)`, enabled: false }
+      ? { ...source, id, priority, name, enabled: false }
       : {
           id,
           priority,
-          name: 'Kịch bản mới',
+          name,
           description: '',
           enabled: false,
           triggerType: 'keyword',
           triggers: [],
-          actionType: 'prompt_override',
+          actionType,
         };
     updateScenarios([...scenarios, next]);
-    selectNode(scenarioNodeId(id));
-    setPanel('settings');
+    openNode(scenarioNodeId(id), true);
   }
 
   function updateLearning(patch: Partial<AutoLearningSettings>) {
@@ -300,6 +342,38 @@ export function AiOrchestraPanel({
           <button
             type="button"
             className={button}
+            aria-haspopup="dialog"
+            onClick={() => navigatorDialog.current?.showModal()}
+          >
+            <Search className="size-4" /> Tìm node
+          </button>
+          <button
+            type="button"
+            className={`${button} text-indigo-700 aria-pressed:border-indigo-200 aria-pressed:bg-indigo-50`}
+            aria-pressed={inspectorOpen && panel === 'preview'}
+            aria-controls={inspectorId}
+            onClick={() => {
+              setPanel('preview');
+              setInspectorOpen(true);
+            }}
+          >
+            <Play className="size-4" /> Chạy thử
+          </button>
+          {!inspectorOpen && (
+            <button
+              type="button"
+              className={iconButton}
+              title="Mở bảng cấu hình"
+              aria-label="Mở bảng cấu hình"
+              aria-controls={inspectorId}
+              onClick={() => openNode(selectedId)}
+            >
+              <PanelRight className="size-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            className={button}
             onClick={() => learningDialog.current?.showModal()}
           >
             <Brain className="size-4 text-violet-700" />
@@ -315,6 +389,7 @@ export function AiOrchestraPanel({
                   onClick={() => {
                     setDraft(null);
                     setRun(null);
+                    requestFocus(null);
                     resetViewport((version) => version + 1);
                   }}
                 >
@@ -334,17 +409,27 @@ export function AiOrchestraPanel({
         </div>
       </div>
 
-      <div className="flex flex-col bg-[#f5f6fa] lg:h-[calc(100dvh-225px)] lg:min-h-[510px] lg:flex-row">
+      <div
+        ref={workspace}
+        className="flex flex-col bg-[#f6f7fb] lg:h-[calc(100dvh-225px)] lg:min-h-[510px] lg:flex-row"
+      >
         <AiOrchestraCanvas
           key={layoutVersion}
           nodes={nodes}
           selectedId={selectedId}
+          focusRequest={focusRequest}
           runPath={runPath}
-          onSelect={(id) => {
-            selectNode(id);
-            setPanel('settings');
-          }}
-          onAdd={editable ? () => addScenario() : undefined}
+          onSelect={openNode}
+          addControl={
+            editable && (
+              <AiOrchestraAddNode
+                toolbar
+                onLocateClassifier={() => openNode(routerId, true)}
+                onPick={addScenario}
+                className="grid size-8 place-items-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-expanded:bg-indigo-50 aria-expanded:text-indigo-700"
+              />
+            )
+          }
           onMove={
             editable
               ? (id, position: CanvasNodePosition) => {
@@ -355,40 +440,63 @@ export function AiOrchestraPanel({
         />
 
         <aside
-          aria-label="Bảng điều phối"
-          className="flex min-w-0 flex-col border-t border-slate-200 bg-white lg:my-2 lg:mr-2 lg:w-[330px] lg:shrink-0 lg:overflow-hidden lg:rounded-xl lg:border lg:shadow-sm xl:w-[360px]"
+          id={inspectorId}
+          aria-label={panel === 'settings' ? 'Cấu hình Orchestra' : 'Chạy thử Orchestra'}
+          className={`min-w-0 flex-col border-t border-slate-200 bg-white lg:my-2 lg:mr-2 lg:w-[340px] lg:shrink-0 lg:overflow-hidden lg:rounded-xl lg:border lg:shadow-sm xl:w-[370px] ${inspectorOpen ? 'flex' : 'hidden'}`}
         >
-          <div
-            role="group"
-            aria-label="Chế độ bảng điều phối"
-            className="flex shrink-0 gap-4 border-b border-slate-200 px-4"
-          >
+          <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2">
+            {(panel === 'preview' || selectedId !== routerId) && (
+              <button
+                type="button"
+                className={iconButton}
+                title={panel === 'preview' ? 'Về bảng cấu hình' : 'Về điều phối kịch bản'}
+                aria-label={panel === 'preview' ? 'Về bảng cấu hình' : 'Về điều phối kịch bản'}
+                onClick={() => openNode(panel === 'preview' ? selectedId : routerId)}
+              >
+                <ArrowLeft className="size-4" />
+              </button>
+            )}
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {panel === 'preview' ? (
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700">
+                  <Play className="size-4" />
+                </span>
+              ) : (
+                <span
+                  className={`grid size-8 shrink-0 place-items-center rounded-lg ${selectedNode.iconClass}`}
+                >
+                  <selectedNode.icon className="size-4" />
+                </span>
+              )}
+              <h3
+                className="truncate text-sm font-semibold text-slate-900"
+                title={panel === 'settings' ? selectedNode.title : undefined}
+              >
+                {panel === 'settings' ? selectedNode.title : 'Chạy thử điều phối'}
+              </h3>
+            </div>
             <button
               type="button"
-              className={modeButton}
-              aria-pressed={panel === 'settings'}
-              onClick={() => setPanel('settings')}
+              className={iconButton}
+              aria-label="Thu gọn bảng điều phối"
+              title="Thu gọn bảng điều phối"
+              onClick={() => setInspectorOpen(false)}
             >
-              <GitBranch className="size-4" /> Cấu hình
-            </button>
-            <button
-              type="button"
-              className={modeButton}
-              aria-pressed={panel === 'preview'}
-              onClick={() => setPanel('preview')}
-            >
-              <Play className="size-4" /> Chạy thử
+              <X className="size-4" />
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div ref={inspectorBody} className="min-h-0 flex-1 overflow-y-auto p-4">
             <OrchestraPreview
               hidden={panel !== 'preview'}
               scenarios={scenarios}
               run={run}
               onRun={setRun}
-              onOpen={(id) => {
-                selectNode(scenarioNodeId(id));
-                setPanel('settings');
+              onOpen={(id) => openNode(scenarioNodeId(id), true)}
+              onLocate={(id) => {
+                requestFocus({ id: id ? scenarioNodeId(id) : routerId });
+                if (window.matchMedia('(max-width: 1023px)').matches) {
+                  workspace.current?.scrollIntoView({ block: 'start' });
+                }
               }}
             />
             {panel === 'settings' &&
@@ -404,7 +512,7 @@ export function AiOrchestraPanel({
                       ),
                     )
                   }
-                  onDuplicate={() => addScenario(scenario)}
+                  onDuplicate={() => addScenario(scenario.actionType, scenario)}
                   onDelete={() => {
                     if (!window.confirm(`Xóa kịch bản “${scenario.name}” khỏi bản nháp?`)) return;
                     updateScenarios(scenarios.filter((item) => item.id !== scenario.id));
@@ -413,23 +521,18 @@ export function AiOrchestraPanel({
                 />
               ) : (
                 <div className="space-y-4">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900">
-                      {selectedId === entryId ? 'Tin nhắn đến' : 'Điều phối kịch bản'}
-                    </h3>
-                    <p className="mt-1 text-xs leading-5 text-slate-600">
-                      {selectedId === entryId
-                        ? 'Cung cấp nội dung tin nhắn, trạng thái tin nhắn đầu tiên và nhãn ý định nếu có.'
-                        : 'Xét các kịch bản đang bật theo độ ưu tiên tăng dần. Chỉ xét nhánh dự phòng khi các điều kiện khác không khớp.'}
-                    </p>
-                  </div>
+                  <p className="text-xs leading-5 text-slate-600">
+                    {selectedId === entryId
+                      ? 'Cung cấp nội dung tin nhắn, trạng thái tin nhắn đầu tiên và nhãn ý định nếu có.'
+                      : 'Xét các kịch bản đang bật theo độ ưu tiên tăng dần. Chỉ xét nhánh dự phòng khi các điều kiện khác không khớp.'}
+                  </p>
                   {selectedId === routerId && (
                     <div className="space-y-1.5">
                       {ordered.map((item, index) => (
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => selectNode(scenarioNodeId(item.id))}
+                          onClick={() => openNode(scenarioNodeId(item.id), true)}
                           className="flex w-full items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-left text-xs hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600"
                         >
                           <span className="min-w-5 tabular-nums text-slate-500">{index + 1}</span>
@@ -448,15 +551,18 @@ export function AiOrchestraPanel({
                   )}
                   {editable && selectedId === routerId && (
                     <div className="flex flex-wrap gap-2">
-                      <button type="button" className={primary} onClick={() => addScenario()}>
-                        Thêm kịch bản
-                      </button>
+                      <AiOrchestraAddNode
+                        onLocateClassifier={() => openNode(routerId, true)}
+                        onPick={addScenario}
+                        className={primary}
+                      />
                       {!!Object.keys(canvasPositions).length && (
                         <button
                           type="button"
                           className={button}
                           onClick={() => {
                             setDraft({ ...current, canvasPositions: {} });
+                            requestFocus(null);
                             resetViewport((version) => version + 1);
                           }}
                         >
@@ -470,6 +576,17 @@ export function AiOrchestraPanel({
           </div>
         </aside>
       </div>
+
+      <OrchestraNavigator
+        dialogRef={navigatorDialog}
+        nodes={nodes}
+        scenarios={scenarios}
+        selectedId={selectedId}
+        onChoose={(id) => {
+          navigatorDialog.current?.close();
+          openNode(id, true);
+        }}
+      />
 
       <dialog
         ref={learningDialog}
@@ -631,7 +748,11 @@ function ScenarioEditor({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900">Kịch bản</h3>
+        <span
+          className={`rounded-md px-2 py-1 text-xs font-medium ${scenario.enabled ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}
+        >
+          {scenario.enabled ? 'Đang bật' : 'Đã tắt'}
+        </span>
         {editable && (
           <div className="flex gap-1.5">
             <button type="button" className={button} onClick={onDuplicate}>
@@ -792,12 +913,14 @@ function OrchestraPreview({
   run,
   onRun,
   onOpen,
+  onLocate,
 }: {
   hidden: boolean;
   scenarios: ScenarioFlow[];
   run: { matched: ScenarioFlow | null } | null;
   onRun: (run: { matched: ScenarioFlow | null } | null) => void;
   onOpen: (id: string) => void;
+  onLocate: (id?: string) => void;
 }) {
   const [message, setMessage] = useState('');
   const [first, setFirst] = useState(false);
@@ -808,12 +931,9 @@ function OrchestraPreview({
 
   return (
     <div hidden={hidden} className="space-y-4">
-      <div>
-        <h3 className="text-sm font-semibold text-slate-900">Chạy thử điều phối</h3>
-        <p className="mt-1 text-xs leading-5 text-slate-600">
-          Xem kịch bản và hành động khớp với tin nhắn mẫu. Bài thử chỉ kiểm tra quy tắc phân luồng.
-        </p>
-      </div>
+      <p className="text-xs leading-5 text-slate-600">
+        Kiểm tra quy tắc phân luồng trên cấu hình đang mở.
+      </p>
       <form
         className="space-y-3"
         onSubmit={(event) => {
@@ -865,38 +985,179 @@ function OrchestraPreview({
             />
           </label>
         )}
-        <button type="submit" className={`${primary} w-full`} disabled={!message.trim()}>
-          <Play className="size-4" /> Chạy thử quy tắc
-        </button>
+        <div className="flex gap-2">
+          <button type="submit" className={`${primary} flex-1`} disabled={!message.trim()}>
+            <Play className="size-4" /> Chạy thử quy tắc
+          </button>
+          <button
+            type="button"
+            className={button}
+            disabled={!message && !first && !intent}
+            onClick={() => {
+              setMessage('');
+              setFirst(false);
+              setIntent('');
+              onRun(null);
+            }}
+          >
+            <RotateCcw className="size-3.5" /> Đặt lại
+          </button>
+        </div>
       </form>
       <div aria-live="polite">
         {run && (
-          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-            <h4 className="font-semibold text-slate-900">Kết quả chạy</h4>
-            {matched && action ? (
-              <>
-                <p className="break-words font-semibold text-indigo-700">
-                  {matched.name || 'Kịch bản chưa đặt tên'}
-                </p>
-                <p className="text-slate-600">
-                  {triggerLabels[matched.triggerType]} · Ưu tiên {matched.priority}
-                </p>
-                <p className="font-medium text-slate-800">{action.label}</p>
-                {action.field && (
-                  <p className="whitespace-pre-wrap break-words text-slate-600">
-                    {actionText || 'Chưa có nội dung cấu hình.'}
-                  </p>
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+            <h4 className="font-semibold text-slate-900">Đường đi của tin nhắn</h4>
+            <ol className="space-y-2">
+              <li className="flex items-center gap-2 text-slate-700">
+                <MessageSquare className="size-3.5 text-slate-500" /> Tin nhắn đến
+              </li>
+              <li className="flex items-center gap-2 text-slate-700">
+                <GitBranch className="size-3.5 text-indigo-600" /> Điều phối kịch bản
+              </li>
+              <li className="rounded-lg border border-slate-200 bg-white p-2.5">
+                {matched && action ? (
+                  <div className="space-y-1">
+                    <p className="break-words font-semibold text-emerald-800">
+                      {matched.name || 'Kịch bản chưa đặt tên'}
+                    </p>
+                    <p className="text-slate-600">
+                      {triggerLabels[matched.triggerType]} · Ưu tiên {matched.priority}
+                    </p>
+                    <p className="font-medium text-slate-800">{action.label}</p>
+                    {action.field && (
+                      <p className="whitespace-pre-wrap break-words text-slate-600">
+                        {actionText || 'Chưa có nội dung cấu hình.'}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-slate-700">Không có kịch bản đang bật phù hợp.</p>
                 )}
+              </li>
+            </ol>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={button} onClick={() => onLocate(matched?.id)}>
+                Xem trên sơ đồ <ArrowUpRight className="size-3.5" />
+              </button>
+              {matched && (
                 <button type="button" className={button} onClick={() => onOpen(matched.id)}>
                   Mở kịch bản
                 </button>
-              </>
-            ) : (
-              <p className="text-slate-700">Không có kịch bản đang bật phù hợp.</p>
-            )}
+              )}
+            </div>
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+function OrchestraNavigator({
+  dialogRef,
+  nodes,
+  scenarios,
+  selectedId,
+  onChoose,
+}: {
+  dialogRef: Ref<HTMLDialogElement>;
+  nodes: OrchestraNode[];
+  scenarios: ScenarioFlow[];
+  selectedId: string;
+  onChoose: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const titleId = useId();
+  const terms = normalizeNodeSearch(query).split(/\s+/);
+  const scenariosByNodeId = new Map(
+    scenarios.map((scenario) => [scenarioNodeId(scenario.id), scenario]),
+  );
+  const results = nodes.filter((node) => {
+    const scenario = scenariosByNodeId.get(node.id);
+    const text = normalizeNodeSearch(
+      [
+        node.title,
+        node.detail,
+        node.trigger,
+        scenario?.description,
+        ...(scenario?.triggers ?? []),
+      ].join(' '),
+    );
+    return terms.every((term) => text.includes(term));
+  });
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={() => setQuery('')}
+      className="m-auto w-[min(30rem,calc(100%_-_2rem))] rounded-xl border border-slate-200 bg-white p-0 shadow-xl backdrop:bg-slate-900/35"
+    >
+      <form
+        method="dialog"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (results[0]) onChoose(results[0].id);
+        }}
+        className="flex items-center gap-2 border-b border-slate-200 p-2.5"
+      >
+        <h3 id={titleId} className="sr-only">
+          Tìm node trên sơ đồ
+        </h3>
+        <Search className="ml-2 size-4 shrink-0 text-slate-500" />
+        <input
+          autoFocus
+          type="search"
+          aria-label="Tìm theo tên node, mô tả hoặc từ khóa"
+          placeholder="Tìm theo tên hoặc từ khóa…"
+          className="min-w-0 flex-1 rounded-md px-2 py-2 text-sm text-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <button
+          type="button"
+          className={iconButton}
+          aria-label="Đóng tìm node"
+          onClick={(event) => event.currentTarget.closest('dialog')?.close()}
+        >
+          <X className="size-4" />
+        </button>
+      </form>
+      <div className="max-h-[50dvh] overflow-y-auto p-2">
+        {!results.length && (
+          <p role="status" className="px-3 py-6 text-center text-sm text-slate-500">
+            Không tìm thấy node phù hợp.
+          </p>
+        )}
+        <ul className="space-y-1">
+          {results.map((node) => (
+            <li key={node.id}>
+              <button
+                type="button"
+                aria-current={selectedId === node.id ? 'true' : undefined}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-current:bg-indigo-50"
+                onClick={() => onChoose(node.id)}
+              >
+                <span
+                  className={`grid size-8 shrink-0 place-items-center rounded-lg ${node.iconClass}`}
+                >
+                  <node.icon className="size-4" />
+                </span>
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span className="truncate text-sm font-medium text-slate-900" title={node.title}>
+                    {node.title}
+                  </span>
+                  <span className="truncate text-xs text-slate-600">
+                    {node.disabled ? 'Đã tắt · ' : ''}
+                    {node.detail}
+                  </span>
+                </span>
+                <ArrowUpRight className="size-3.5 shrink-0 text-slate-400" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </dialog>
   );
 }

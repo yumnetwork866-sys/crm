@@ -1,6 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from 'react';
-import { Check, Focus, Hand, Maximize2, MousePointer2, Plus, ZoomIn, ZoomOut } from 'lucide-react';
+import type {
+  PointerEvent as ReactPointerEvent,
+  MouseEvent as ReactMouseEvent,
+  ReactNode,
+} from 'react';
+import { Check, Focus, Hand, Maximize2, MousePointer2, ZoomIn, ZoomOut } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { CanvasNodePosition } from '../../../shared/aiOrchestraSettings';
 import { zoomOrchestraViewport } from './orchestraViewport';
@@ -18,10 +22,16 @@ export interface OrchestraNode {
 }
 
 const nodeWidth = 224;
-const nodeHeight = 82;
+export const orchestraNodeHeight = 86;
+const branchRowHeight = 28;
+const branchListTop = 49;
 const margin = 28;
 const leftControls = 50;
 const bottomControls = 62;
+
+export function orchestraRouterHeight(branchCount: number) {
+  return Math.max(orchestraNodeHeight, branchListTop + branchCount * branchRowHeight + 8);
+}
 
 interface Gesture {
   pointerId: number;
@@ -37,19 +47,22 @@ const viewportButton =
 export function AiOrchestraCanvas({
   nodes,
   selectedId,
+  focusRequest,
   runPath,
   onSelect,
   onMove,
-  onAdd,
+  addControl,
 }: {
   nodes: OrchestraNode[];
   selectedId: string;
+  focusRequest: { id: string } | null;
   runPath: string[];
   onSelect: (id: string) => void;
   onMove?: (id: string, position: CanvasNodePosition) => void;
-  onAdd?: () => void;
+  addControl?: ReactNode;
 }) {
   const container = useRef<HTMLElement>(null);
+  const lastFocus = useRef<typeof focusRequest>(null);
   const gesture = useRef<Gesture | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [viewport, setViewport] = useState<OrchestraViewport | null>(null);
@@ -77,12 +90,15 @@ export function AiOrchestraCanvas({
     () => nodes.map((node) => (node.id === drag?.id ? { ...node, position: drag.position } : node)),
     [drag, nodes],
   );
+  const [entry, router, ...branches] = visibleNodes;
+  const routerHeight = orchestraRouterHeight(branches.length);
+  const nodeHeight = (id: string) => (id === router.id ? routerHeight : orchestraNodeHeight);
   const bounds = nodes.reduce(
-    (box, { position }) => ({
+    (box, { id, position }) => ({
       left: Math.min(box.left, position.x - margin),
       top: Math.min(box.top, position.y - margin),
       right: Math.max(box.right, position.x + nodeWidth + margin),
-      bottom: Math.max(box.bottom, position.y + nodeHeight + margin),
+      bottom: Math.max(box.bottom, position.y + nodeHeight(id) + margin),
     }),
     { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
   );
@@ -102,6 +118,7 @@ export function AiOrchestraCanvas({
     const initialView = { x: fitX, y: fitY, scale: fitScale };
 
     const zoomOnWheel = (event: WheelEvent) => {
+      if (event.target instanceof Element && event.target.closest('[popover]')) return;
       // Trackpads and mouse wheels may report pixels, lines, or pages.
       const mode = event.deltaMode;
       if (event.deltaY === 0) return;
@@ -125,7 +142,32 @@ export function AiOrchestraCanvas({
   }, [fitScale, fitX, fitY, minScale]);
 
   const view = viewport ?? fitView;
-  const [entry, router, ...branches] = visibleNodes;
+  useLayoutEffect(() => {
+    if (!focusRequest || lastFocus.current === focusRequest || !size.width || !size.height) return;
+    const node = nodes.find(({ id }) => id === focusRequest.id);
+    if (!node) return;
+    lastFocus.current = focusRequest;
+    const height = node.id === router.id ? routerHeight : orchestraNodeHeight;
+    const scale = Math.max(
+      view.scale,
+      Math.min(0.95, fitWidth / (nodeWidth + 24), fitHeight / (height + 24)),
+    );
+    setViewport({
+      scale,
+      x: leftControls + fitWidth / 2 - (node.position.x + nodeWidth / 2) * scale,
+      y: fitHeight / 2 - (node.position.y + height / 2) * scale,
+    });
+  }, [
+    focusRequest,
+    nodes,
+    size.width,
+    size.height,
+    router.id,
+    routerHeight,
+    fitWidth,
+    fitHeight,
+    view.scale,
+  ]);
 
   function centerAt(point: CanvasNodePosition, scale: number) {
     setViewport({
@@ -145,7 +187,10 @@ export function AiOrchestraCanvas({
     const selected = nodes.find((node) => node.id === selectedId);
     if (!selected) return;
     centerAt(
-      { x: selected.position.x + nodeWidth / 2, y: selected.position.y + nodeHeight / 2 },
+      {
+        x: selected.position.x + nodeWidth / 2,
+        y: selected.position.y + nodeHeight(selected.id) / 2,
+      },
       Math.max(view.scale, 0.7),
     );
   }
@@ -226,26 +271,24 @@ export function AiOrchestraCanvas({
   }
 
   function branchPort(index: number) {
-    return (
-      nodeHeight / 2 +
-      (index - (branches.length - 1) / 2) * Math.min(15, 54 / Math.max(1, branches.length - 1))
-    );
+    return branchListTop + (index + 0.5) * branchRowHeight;
   }
 
-  function drawEdge(from: OrchestraNode, to: OrchestraNode, portY = nodeHeight / 2) {
+  function drawEdge(from: OrchestraNode, to: OrchestraNode, portY = nodeHeight(from.id) / 2) {
     const startX = from.position.x + nodeWidth;
     const endX = to.position.x;
     const startY = from.position.y + portY;
-    const endY = to.position.y + nodeHeight / 2;
+    const endY = to.position.y + nodeHeight(to.id) / 2;
     const bend = Math.max(35, Math.abs(endX - startX) * 0.5);
     const active = runPath.includes(from.id) && runPath.includes(to.id);
+    const selected = to.id === selectedId && !to.disabled;
     return (
       <path
         key={to.id}
         d={`M ${startX} ${startY} C ${startX + bend} ${startY}, ${endX - bend} ${endY}, ${endX} ${endY}`}
         fill="none"
-        stroke={active ? '#059669' : '#a8afbe'}
-        strokeWidth={active ? 2.8 : 1.5}
+        stroke={active ? '#059669' : selected ? '#6366f1' : '#a8afbe'}
+        strokeWidth={active ? 2.8 : selected ? 2.1 : 1.5}
         strokeDasharray={to.disabled ? '5 5' : undefined}
       />
     );
@@ -260,7 +303,7 @@ export function AiOrchestraCanvas({
       onPointerUp={endGesture}
       onPointerCancel={endGesture}
       onLostPointerCapture={endGesture}
-      className={`relative min-h-[340px] min-w-0 flex-1 touch-none overflow-hidden bg-[#f5f6fa] select-none lg:min-h-0 ${panning ? 'cursor-grabbing' : 'cursor-grab'}`}
+      className={`relative min-h-[340px] min-w-0 flex-1 touch-none overflow-clip bg-[#f6f7fb] select-none lg:min-h-0 ${panning ? 'cursor-grabbing' : 'cursor-grab'}`}
       style={{
         backgroundImage: 'radial-gradient(circle, #c5cad7 1px, transparent 1.15px)',
         backgroundSize: `${Math.max(9, 16 * view.scale)}px ${Math.max(9, 16 * view.scale)}px`,
@@ -287,13 +330,17 @@ export function AiOrchestraCanvas({
               key={node.id}
               type="button"
               title={node.title}
+              aria-label={node.title}
               aria-pressed={selected}
               onPointerDown={(event) => startGesture(event, node)}
               onClick={() => onSelect(node.id)}
               onFocus={(event) => {
                 if (!event.currentTarget.matches(':focus-visible')) return;
                 centerAt(
-                  { x: node.position.x + nodeWidth / 2, y: node.position.y + nodeHeight / 2 },
+                  {
+                    x: node.position.x + nodeWidth / 2,
+                    y: node.position.y + nodeHeight(node.id) / 2,
+                  },
                   Math.max(view.scale, 0.7),
                 );
               }}
@@ -302,10 +349,12 @@ export function AiOrchestraCanvas({
                 left: node.position.x,
                 top: node.position.y,
                 width: nodeWidth,
-                height: nodeHeight,
+                height: nodeHeight(node.id),
               }}
             >
-              <span className="flex w-full items-center gap-2">
+              <span
+                className={`flex w-full items-center gap-2 ${node.id === router.id && branches.length ? 'absolute inset-x-0 top-2.5 px-2.5' : ''}`}
+              >
                 <span
                   className={`grid size-7 shrink-0 place-items-center rounded-md ${node.iconClass}`}
                 >
@@ -318,12 +367,34 @@ export function AiOrchestraCanvas({
                   <Check className="size-4 shrink-0 text-emerald-700" aria-label="Đã đi qua" />
                 )}
               </span>
-              <span className="w-full truncate rounded-md bg-slate-50 px-2 py-1.5 text-[11px] text-slate-600">
-                {node.disabled ? 'Đã tắt · ' : node.trigger ? `${node.trigger} · ` : ''}
-                {node.detail}
-              </span>
-              {node.id !== entry.id && <Port side="left" y={nodeHeight / 2} />}
-              {node.id === entry.id && <Port side="right" y={nodeHeight / 2} />}
+              {node.id === router.id && branches.length ? (
+                <span className="absolute inset-x-2.5 grid" style={{ top: branchListTop }}>
+                  {branches.map((branch) => {
+                    const highlighted = runPath.includes(branch.id);
+                    return (
+                      <span
+                        key={branch.id}
+                        className="flex min-w-0 items-center"
+                        style={{ height: branchRowHeight }}
+                      >
+                        <span
+                          title={branch.title}
+                          className={`block h-6 w-full truncate rounded-md px-2 py-1 text-[11px] leading-4 ${highlighted ? 'bg-emerald-50 font-medium text-emerald-800' : branch.disabled ? 'bg-slate-50 text-slate-500' : 'bg-indigo-50/75 text-indigo-900'}`}
+                        >
+                          {branch.title}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </span>
+              ) : (
+                <span className="w-full truncate rounded-md bg-slate-50 px-2 py-1.5 text-[11px] text-slate-600">
+                  {node.disabled ? 'Đã tắt · ' : node.trigger ? `${node.trigger} · ` : ''}
+                  {node.detail}
+                </span>
+              )}
+              {node.id !== entry.id && <Port side="left" y={nodeHeight(node.id) / 2} />}
+              {node.id === entry.id && <Port side="right" y={nodeHeight(node.id) / 2} />}
               {node.id === router.id &&
                 branches.map((branch, index) => (
                   <Port key={branch.id} side="right" y={branchPort(index)} />
@@ -342,18 +413,8 @@ export function AiOrchestraCanvas({
           aria-label="Điều khiển sơ đồ"
           className="flex w-max flex-col items-center rounded-lg border border-slate-200 bg-white p-1 shadow-sm"
         >
-          {onAdd && (
-            <button
-              type="button"
-              onClick={onAdd}
-              className={viewportButton}
-              title="Thêm kịch bản"
-              aria-label="Thêm kịch bản"
-            >
-              <Plus className="size-4" />
-            </button>
-          )}
-          {onAdd && <span className="my-0.5 h-px w-4 bg-slate-200" />}
+          {addControl}
+          {addControl && <span className="my-0.5 h-px w-4 bg-slate-200" />}
           <button
             type="button"
             onClick={() => setHandMode(false)}
@@ -399,7 +460,7 @@ export function AiOrchestraCanvas({
                 x={position.x}
                 y={position.y}
                 width={nodeWidth}
-                height={nodeHeight}
+                height={nodeHeight(id)}
                 rx="8"
                 fill={id === selectedId ? '#4f46e5' : '#cbd5e1'}
               />
