@@ -94,13 +94,13 @@ const legacyPositions: Record<string, string | undefined> = {
 };
 
 const button =
-  'inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-45';
+  'inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-45';
 const primary =
-  'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-45';
+  'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold !text-white text-white shadow-xs hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-45';
 const modeButton =
-  'inline-flex min-h-10 items-center gap-1.5 border-b-2 border-transparent px-1 text-xs font-semibold text-slate-500 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600 aria-pressed:border-blue-600 aria-pressed:text-blue-700';
+  'inline-flex min-h-10 items-center gap-1.5 border-b-2 border-transparent px-1 text-xs font-semibold text-slate-500 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-pressed:border-indigo-600 aria-pressed:text-indigo-600';
 const input =
-  'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-800 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 disabled:bg-slate-50';
+  'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-800 outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 disabled:bg-slate-50';
 const fieldLabel = 'grid gap-1.5 text-xs font-medium text-slate-700';
 
 function scenarioNodeId(id: string) {
@@ -284,9 +284,9 @@ export function AiOrchestraPanel({
       {toast && (
         <ActionToast message={toast.message} variant={toast.type} onClose={() => setToast(null)} />
       )}
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200 px-3 py-2.5 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200 px-3 py-2.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-800">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700">
             <Workflow className="size-5" />
           </span>
           <div>
@@ -332,7 +332,7 @@ export function AiOrchestraPanel({
             </>
           )}
         </div>
-      </header>
+      </div>
 
       <div className="flex flex-col bg-[#f5f6fa] lg:h-[calc(100dvh-225px)] lg:min-h-[510px] lg:flex-row">
         <AiOrchestraCanvas
@@ -708,7 +708,7 @@ function ScenarioEditor({
               {[...new Set(scenario.triggers)].map((value) => (
                 <span
                   key={value}
-                  className="inline-flex max-w-full items-center gap-1 rounded-md bg-blue-50 px-2 py-1 text-xs text-blue-900"
+                  className="inline-flex max-w-full items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-xs text-indigo-800"
                 >
                   <span className="break-all">{value}</span>
                   {editable && (
@@ -875,7 +875,7 @@ function OrchestraPreview({
             <h4 className="font-semibold text-slate-900">Kết quả chạy</h4>
             {matched && action ? (
               <>
-                <p className="break-words font-semibold text-blue-800">
+                <p className="break-words font-semibold text-indigo-700">
                   {matched.name || 'Kịch bản chưa đặt tên'}
                 </p>
                 <p className="text-slate-600">

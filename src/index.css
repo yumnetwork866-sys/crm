@@ -55,7 +55,7 @@ html, body {
 }
 
 /* Header */
-.light-mode header {
+.light-mode header.app-topbar {
   background-color: #ffffff !important;
   color: #0f172a !important;
   border-color: #e2e8f0 !important;
@@ -433,6 +433,26 @@ body:not(.light-mode) button.bg-white .lucide:not([data-colored="true"]) {
 .light-mode .bg-indigo-600 *,
 .light-mode .bg-indigo-700,
 .light-mode .bg-indigo-700 *,
+.light-mode .bg-blue-600,
+.light-mode .bg-blue-600 *,
+.light-mode .bg-blue-700,
+.light-mode .bg-blue-700 *,
+.light-mode .bg-blue-800,
+.light-mode .bg-blue-800 *,
+.light-mode button.bg-blue-600,
+.light-mode button.bg-blue-600 *,
+.light-mode button.bg-blue-700,
+.light-mode button.bg-blue-700 *,
+.light-mode button.bg-blue-800,
+.light-mode button.bg-blue-800 *,
+.light-mode button.bg-indigo-600,
+.light-mode button.bg-indigo-600 *,
+.light-mode button.bg-indigo-700,
+.light-mode button.bg-indigo-700 *,
+.light-mode button.bg-emerald-600,
+.light-mode button.bg-emerald-600 *,
+.light-mode button.bg-emerald-700,
+.light-mode button.bg-emerald-700 *,
 .light-mode .bg-red-500,
 .light-mode .bg-red-500 *,
 .light-mode .bg-red-600,

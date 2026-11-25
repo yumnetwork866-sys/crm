@@ -32,7 +32,7 @@ interface Gesture {
 }
 
 const viewportButton =
-  'flex size-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-35 aria-pressed:bg-blue-50 aria-pressed:text-blue-800';
+  'flex size-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-35 aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700';
 
 export function AiOrchestraCanvas({
   nodes,
@@ -297,7 +297,7 @@ export function AiOrchestraCanvas({
                   Math.max(view.scale, 0.7),
                 );
               }}
-              className={`absolute flex flex-col justify-center gap-1.5 rounded-xl border bg-white px-2.5 text-left shadow-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-700 ${handMode ? 'cursor-grab' : 'cursor-pointer'} ${selected ? 'z-10 ring-2 ring-blue-200' : ''} ${active ? 'border-emerald-600' : selected ? 'border-blue-600' : 'border-slate-200 hover:border-blue-400'}`}
+              className={`absolute flex flex-col justify-center gap-1.5 rounded-xl border bg-white px-2.5 text-left shadow-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600 ${handMode ? 'cursor-grab' : 'cursor-pointer'} ${selected ? 'z-10 ring-2 ring-indigo-200' : ''} ${active ? 'border-emerald-600' : selected ? 'border-indigo-600' : 'border-slate-200 hover:border-indigo-400'}`}
               style={{
                 left: node.position.x,
                 top: node.position.y,
@@ -385,7 +385,7 @@ export function AiOrchestraCanvas({
           aria-label="Điều hướng bằng bản đồ thu nhỏ"
           title="Điều hướng bằng bản đồ thu nhỏ"
           onClick={navigateMap}
-          className="hidden h-17 w-27 cursor-crosshair overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm focus-visible:outline-2 focus-visible:outline-blue-600 sm:block"
+          className="hidden h-17 w-27 cursor-crosshair overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm focus-visible:outline-2 focus-visible:outline-indigo-600 sm:block"
         >
           <svg
             aria-hidden="true"
@@ -401,7 +401,7 @@ export function AiOrchestraCanvas({
                 width={nodeWidth}
                 height={nodeHeight}
                 rx="8"
-                fill={id === selectedId ? '#2563eb' : '#cbd5e1'}
+                fill={id === selectedId ? '#4f46e5' : '#cbd5e1'}
               />
             ))}
             <rect
@@ -410,7 +410,7 @@ export function AiOrchestraCanvas({
               width={size.width / view.scale}
               height={size.height / view.scale}
               fill="none"
-              stroke="#2563eb"
+              stroke="#4f46e5"
               strokeWidth="1"
               vectorEffect="non-scaling-stroke"
             />
