@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { CirclePlus, Search } from 'lucide-react';
+import { CirclePlus, Plus, Search } from 'lucide-react';
 import { orchestraNodeSections } from './orchestraNodeCatalog';
 import type { AddableOrchestraNode, OrchestraNodeOption } from './orchestraNodeCatalog';
 
@@ -10,13 +10,19 @@ export function normalizeNodeSearch(value: string) {
 export function AiOrchestraAddNode({
   onPick,
   onLocateClassifier,
-  toolbar = false,
+  variant = 'labeled',
+  label = 'Thêm node',
   className,
+  autoOpen = false,
+  onClose,
 }: {
   onPick: (option: AddableOrchestraNode) => void;
   onLocateClassifier: () => void;
-  toolbar?: boolean;
+  variant?: 'toolbar' | 'edge' | 'labeled';
+  label?: string;
   className: string;
+  autoOpen?: boolean;
+  onClose?: () => void;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -25,7 +31,7 @@ export function AiOrchestraAddNode({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const terms = normalizeNodeSearch(query).split(/\s+/);
-  const matches = orchestraNodeSections
+  const matches = (open ? orchestraNodeSections : [])
     .map((section) => ({
       ...section,
       options: section.options.filter((option) => {
@@ -41,6 +47,10 @@ export function AiOrchestraAddNode({
     .find((option) => option.type || option.existing);
 
   useLayoutEffect(() => {
+    if (autoOpen) popup.current?.showPopover();
+  }, [autoOpen]);
+
+  useLayoutEffect(() => {
     if (!open) return;
     const anchor = trigger.current;
     const menu = popup.current;
@@ -52,7 +62,7 @@ export function AiOrchestraAddNode({
       const gap = 8;
       const width = menu.offsetWidth;
       const height = menu.offsetHeight;
-      const side = toolbar && rect.right + gap + width <= innerWidth - gap;
+      const side = variant !== 'labeled' && rect.right + gap + width <= innerWidth - gap;
       const left = side ? rect.right + gap : rect.left;
       const top = side
         ? rect.top
@@ -74,7 +84,7 @@ export function AiOrchestraAddNode({
       window.removeEventListener('resize', align);
       window.removeEventListener('scroll', align, true);
     };
-  }, [open, toolbar]);
+  }, [open, variant]);
 
   function choose(option: OrchestraNodeOption) {
     if (!option.type && !option.existing) return;
@@ -91,15 +101,23 @@ export function AiOrchestraAddNode({
         popoverTarget={id}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Thêm node"
-        title={toolbar ? 'Thêm node' : undefined}
+        aria-label={label}
+        title={variant !== 'labeled' ? 'Thêm node' : undefined}
         className={className}
       >
-        <CirclePlus
-          aria-hidden="true"
-          className={toolbar ? 'size-4 [&>circle]:fill-current [&>path]:stroke-white' : 'size-4'}
-        />
-        {!toolbar && 'Thêm node'}
+        {variant === 'edge' ? (
+          <Plus aria-hidden="true" data-colored="true" className="size-3.5" />
+        ) : (
+          <CirclePlus
+            aria-hidden="true"
+            className={
+              variant === 'toolbar'
+                ? 'size-4 [&>circle]:fill-current [&>path]:stroke-white'
+                : 'size-4'
+            }
+          />
+        )}
+        {variant === 'labeled' && label}
       </button>
       <div
         ref={popup}
@@ -111,7 +129,10 @@ export function AiOrchestraAddNode({
         onToggle={(event) => {
           const shown = event.newState === 'open';
           setOpen(shown);
-          if (!shown) setQuery('');
+          if (!shown) {
+            setQuery('');
+            onClose?.();
+          }
         }}
         className="fixed inset-auto top-2 left-2 m-0 max-h-[calc(100dvh_-_1rem)] w-[min(25rem,calc(100vw_-_1rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
       >
@@ -141,61 +162,64 @@ export function AiOrchestraAddNode({
             />
           </form>
         </div>
-        {matches.length ? (
-          <div className="max-h-[min(29rem,calc(100dvh_-_6rem))] overflow-y-auto px-1.5 py-1">
-            {matches.map((section) => (
-              <div key={section.label} className="mb-1 last:mb-0">
-                {section.label && (
-                  <p className="px-2 pt-1 pb-0.5 text-xs font-medium text-slate-500">
-                    {section.label}
-                  </p>
-                )}
-                <ul>
-                  {section.options.map((option) => {
-                    const Icon = option.icon;
-                    const unavailable = !option.type && !option.existing;
-                    return (
-                      <li key={option.label}>
-                        <button
-                          type="button"
-                          disabled={unavailable}
-                          onClick={() => choose(option)}
-                          title={
-                            unavailable ? 'CRM chưa hỗ trợ loại node này.' : option.description
-                          }
-                          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left enabled:hover:bg-slate-100 focus-visible:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed"
-                        >
-                          <span
-                            className={`grid size-5 shrink-0 place-items-center rounded-md ${option.style}`}
+        {open &&
+          (matches.length ? (
+            <div className="max-h-[min(29rem,calc(100dvh_-_6rem))] overflow-y-auto px-1.5 py-1">
+              {matches.map((section) => (
+                <div key={section.label} className="mb-1 last:mb-0">
+                  {section.label && (
+                    <p className="px-2 pt-1 pb-0.5 text-xs font-medium text-slate-500">
+                      {section.label}
+                    </p>
+                  )}
+                  <ul>
+                    {section.options.map((option) => {
+                      const Icon = option.icon;
+                      const unavailable = !option.type && !option.existing;
+                      return (
+                        <li key={option.label}>
+                          <button
+                            type="button"
+                            disabled={unavailable}
+                            onClick={() => choose(option)}
+                            title={
+                              unavailable ? 'CRM chưa hỗ trợ loại node này.' : option.description
+                            }
+                            className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left enabled:hover:bg-slate-100 focus-visible:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed"
                           >
-                            <Icon
-                              aria-hidden="true"
-                              data-colored="true"
-                              className="size-3.5 stroke-white!"
-                            />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-sm text-slate-700">
-                            {option.label}
-                          </span>
-                          {unavailable && (
-                            <span className="shrink-0 text-[11px] text-slate-500">Chưa hỗ trợ</span>
-                          )}
-                          {option.existing && (
-                            <span className="shrink-0 text-[11px] text-indigo-700">Mở node</span>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p role="status" className="px-3 py-5 text-center text-xs text-slate-500">
-            Không có kết quả phù hợp.
-          </p>
-        )}
+                            <span
+                              className={`grid size-5 shrink-0 place-items-center rounded-md ${option.style}`}
+                            >
+                              <Icon
+                                aria-hidden="true"
+                                data-colored="true"
+                                className="size-3.5 stroke-white!"
+                              />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-sm text-slate-700">
+                              {option.label}
+                            </span>
+                            {unavailable && (
+                              <span className="shrink-0 text-[11px] text-slate-500">
+                                Chưa hỗ trợ
+                              </span>
+                            )}
+                            {option.existing && (
+                              <span className="shrink-0 text-[11px] text-indigo-700">Mở node</span>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p role="status" className="px-3 py-5 text-center text-xs text-slate-500">
+              Không có kết quả phù hợp.
+            </p>
+          ))}
       </div>
     </>
   );

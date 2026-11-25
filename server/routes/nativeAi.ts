@@ -1,5 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { Prisma } from '@prisma/client';
+import { z } from 'zod';
+import type { AuthenticatedRequest } from '../middleware/authMiddleware';
 import { conversationRetrievalQuery } from '../services/ai/conversationRetrieval';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../lib/prisma';
@@ -32,8 +34,13 @@ import {
   splitKnowledge,
 } from '../services/ai/contracts';
 import {
+  defaultIconForWorkflowKind,
+  defaultOrchestraWorkflowId,
+  orchestraWorkflowIcons,
+  orchestraWorkflowKinds,
   resolveOrchestraSettings,
 } from '../../shared/aiOrchestraSettings';
+import type { OrchestraSettings, OrchestraWorkflowSummary } from '../../shared/aiOrchestraSettings';
 import {
   listAutoLearnedInsights,
   toggleAutoLearnedInsight,
@@ -181,6 +188,255 @@ router.put('/retrieval-settings', requirePermission(Permission.AI_MANAGE), async
     return failure(res, error);
   }
 });
+const workflowSummarySelect = {
+  id: true,
+  name: true,
+  description: true,
+  kind: true,
+  icon: true,
+  tags: true,
+  createdBy: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.AiOrchestraWorkflowSelect;
+
+const workflowMetadataSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(280).default(''),
+  tags: z
+    .array(z.string().trim().min(1).max(24))
+    .max(8)
+    .transform((tags) => [...new Set(tags)])
+    .optional(),
+  icon: z.enum(orchestraWorkflowIcons).optional(),
+});
+const workflowCreateSchema = workflowMetadataSchema.extend({
+  kind: z.enum(orchestraWorkflowKinds).default('workflow'),
+});
+
+const defaultWorkflowMetadataSelect = {
+  name: true,
+  description: true,
+  icon: true,
+  tags: true,
+  updatedAt: true,
+} satisfies Prisma.AiOrchestraWorkflowSelect;
+
+type DefaultWorkflowMetadata = Prisma.AiOrchestraWorkflowGetPayload<{
+  select: typeof defaultWorkflowMetadataSelect;
+}>;
+
+function loadDefaultWorkflowMetadata() {
+  return prisma.aiOrchestraWorkflow.findUnique({
+    where: { id: defaultOrchestraWorkflowId },
+    select: defaultWorkflowMetadataSelect,
+  });
+}
+
+function defaultWorkflowSummary(
+  updatedAt: Date,
+  metadata: DefaultWorkflowMetadata | null,
+): OrchestraWorkflowSummary {
+  return {
+    id: defaultOrchestraWorkflowId,
+    kind: 'chatflow',
+    icon: z
+      .enum(orchestraWorkflowIcons)
+      .catch(defaultIconForWorkflowKind('chatflow'))
+      .parse(metadata?.icon),
+    name: metadata?.name ?? 'Workflow mặc định',
+    description: metadata?.description ?? 'Quy trình điều phối AI dùng chung của CRM.',
+    tags: metadata?.tags ?? [],
+    createdBy: null,
+    createdAt: null,
+    updatedAt: (metadata && metadata.updatedAt > updatedAt
+      ? metadata.updatedAt
+      : updatedAt
+    ).toISOString(),
+  };
+}
+
+async function loadWorkflow(id: string) {
+  if (id === defaultOrchestraWorkflowId) {
+    const [config, metadata] = await Promise.all([getAiConfig(), loadDefaultWorkflowMetadata()]);
+    return {
+      workflow: defaultWorkflowSummary(config.updatedAt, metadata),
+      orchestraSettings: config.orchestraSettings,
+    };
+  }
+  const row = await prisma.aiOrchestraWorkflow.findUnique({
+    where: { id },
+    select: { ...workflowSummarySelect, settings: true },
+  });
+  if (!row) return null;
+  const { settings, ...workflow } = row;
+  return { workflow, orchestraSettings: resolveOrchestraSettings(settings) };
+}
+
+async function saveDefaultOrchestra(settings: OrchestraSettings) {
+  const config = await prisma.aiConfiguration.update({
+    where: { id: 'default' },
+    data: { orchestraSettings: settings as unknown as Prisma.InputJsonValue },
+  });
+  clearAiCache();
+  realtimeHub.broadcast('ai:status', { scope: 'global' });
+  return {
+    updatedAt: config.updatedAt,
+    orchestraSettings: resolveOrchestraSettings(config.orchestraSettings),
+  };
+}
+
+router.get('/orchestra/workflows', async (_req, res) => {
+  try {
+    const [config, workflows] = await Promise.all([
+      getAiConfig(),
+      prisma.aiOrchestraWorkflow.findMany({
+        select: workflowSummarySelect,
+        orderBy: { updatedAt: 'desc' },
+      }),
+    ]);
+    const metadata = workflows.find(({ id }) => id === defaultOrchestraWorkflowId) ?? null;
+    return res.json({
+      items: [
+        defaultWorkflowSummary(config.updatedAt, metadata),
+        ...workflows.filter(({ id }) => id !== defaultOrchestraWorkflowId),
+      ],
+    });
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+
+router.post(
+  '/orchestra/workflows',
+  requirePermission(Permission.AI_MANAGE),
+  async (req: AuthenticatedRequest, res) => {
+    const parsed = workflowCreateSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Thông tin workflow không hợp lệ.' });
+    if (!req.user) return res.sendStatus(401);
+    try {
+      const workflow = await prisma.aiOrchestraWorkflow.create({
+        data: {
+          ...parsed.data,
+          icon: parsed.data.icon ?? defaultIconForWorkflowKind(parsed.data.kind),
+          createdBy: req.user.name,
+        },
+        select: workflowSummarySelect,
+      });
+      return res.status(201).json({ workflow });
+    } catch (error) {
+      return failure(res, error);
+    }
+  },
+);
+
+router.get('/orchestra/workflows/:id', async (req, res) => {
+  try {
+    const details = await loadWorkflow(String(req.params.id));
+    if (!details) return res.status(404).json({ error: 'Không tìm thấy workflow.' });
+    return res.json(details);
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+
+router.put(
+  '/orchestra/workflows/:id',
+  requirePermission(Permission.AI_MANAGE),
+  async (req, res) => {
+    try {
+      const id = String(req.params.id);
+      const settings = resolveOrchestraSettings(req.body);
+      if (id === defaultOrchestraWorkflowId) {
+        const metadata = await loadDefaultWorkflowMetadata();
+        const saved = await saveDefaultOrchestra(settings);
+        return res.json({
+          workflow: defaultWorkflowSummary(saved.updatedAt, metadata),
+          orchestraSettings: saved.orchestraSettings,
+        });
+      }
+      const [workflow] = await prisma.aiOrchestraWorkflow.updateManyAndReturn({
+        where: { id },
+        data: { settings: settings as unknown as Prisma.InputJsonValue },
+        select: workflowSummarySelect,
+      });
+      if (!workflow) return res.status(404).json({ error: 'Không tìm thấy workflow.' });
+      return res.json({ workflow, orchestraSettings: settings });
+    } catch (error) {
+      return failure(res, error);
+    }
+  },
+);
+
+router.patch(
+  '/orchestra/workflows/:id',
+  requirePermission(Permission.AI_MANAGE),
+  async (req: AuthenticatedRequest, res) => {
+    const parsed = workflowMetadataSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Thông tin workflow không hợp lệ.' });
+    if (!req.user) return res.sendStatus(401);
+    const id = String(req.params.id);
+    const data = parsed.data;
+    try {
+      if (id === defaultOrchestraWorkflowId) {
+        const config = await getAiConfig();
+        const metadata = await prisma.aiOrchestraWorkflow.upsert({
+          where: { id },
+          update: data,
+          create: {
+            ...data,
+            id,
+            kind: 'chatflow',
+            icon: data.icon ?? defaultIconForWorkflowKind('chatflow'),
+            createdBy: req.user.name,
+          },
+          select: defaultWorkflowMetadataSelect,
+        });
+        return res.json({ workflow: defaultWorkflowSummary(config.updatedAt, metadata) });
+      }
+
+      const [workflow] = await prisma.aiOrchestraWorkflow.updateManyAndReturn({
+        where: { id },
+        data,
+        select: workflowSummarySelect,
+      });
+      if (!workflow) return res.status(404).json({ error: 'Không tìm thấy workflow.' });
+      return res.json({ workflow });
+    } catch (error) {
+      return failure(res, error);
+    }
+  },
+);
+
+router.post(
+  '/orchestra/workflows/:id/learn-now',
+  requirePermission(Permission.AI_MANAGE),
+  async (req, res) => {
+    try {
+      const details = await loadWorkflow(String(req.params.id));
+      if (!details) return res.status(404).json({ error: 'Không tìm thấy workflow.' });
+      const result = await scanAndLearnFromRecentChats(details.orchestraSettings.autoLearning);
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      return failure(res, error);
+    }
+  },
+);
+
+router.delete('/orchestra/workflows/:id', requirePermission(Permission.AI_MANAGE), async (req, res) => {
+  const id = String(req.params.id);
+  if (id === defaultOrchestraWorkflowId) {
+    return res.status(409).json({ error: 'Workflow mặc định dùng chung của CRM và được bảo vệ.' });
+  }
+
+  try {
+    await prisma.aiOrchestraWorkflow.deleteMany({ where: { id } });
+    return res.status(204).end();
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+
 router.get('/orchestra', async (_req, res) => {
   try {
     const config = await getAiConfig();
@@ -191,14 +447,8 @@ router.get('/orchestra', async (_req, res) => {
 });
 router.put('/orchestra', requirePermission(Permission.AI_MANAGE), async (req, res) => {
   try {
-    const resolved = resolveOrchestraSettings(req.body);
-    const config = await prisma.aiConfiguration.update({
-      where: { id: 'default' },
-      data: { orchestraSettings: resolved as unknown as Prisma.InputJsonValue },
-    });
-    clearAiCache();
-    realtimeHub.broadcast('ai:status', { scope: 'global' });
-    return res.json({ orchestraSettings: resolveOrchestraSettings(config.orchestraSettings) });
+    const { orchestraSettings } = await saveDefaultOrchestra(resolveOrchestraSettings(req.body));
+    return res.json({ orchestraSettings });
   } catch (error) {
     return failure(res, error);
   }

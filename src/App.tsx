@@ -22,6 +22,7 @@ import { LoginModal } from './components/Auth/LoginModal';
 import { UserFormModal } from './components/UserManagement/UserFormModal';
 import type { AutomationSection } from './components/Automation/AutomationHub';
 import { Permission } from './lib/permissions';
+import type { OrchestraSettings } from '../shared/aiOrchestraSettings';
 
 // Lazy-loaded route components for Code Splitting
 const CustomerList = React.lazy(() =>
@@ -44,6 +45,9 @@ const ReportsDashboard = React.lazy(() =>
 );
 const AiManagementView = React.lazy(() =>
   import('./components/Ai/AiManagementView').then((m) => ({ default: m.AiManagementView }))
+);
+const AiOrchestraWorkflowPage = React.lazy(() =>
+  import('./components/Ai/AiOrchestraWorkflowPage').then((m) => ({ default: m.AiOrchestraWorkflowPage }))
 );
 const UserManagementView = React.lazy(() =>
   import('./components/UserManagement/UserManagementView').then((m) => ({ default: m.UserManagementView }))
@@ -101,6 +105,8 @@ export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
   const activeTab = useMemo(() => getActiveTabFromPath(location.pathname), [location.pathname]);
+  const isOrchestraEditor = /^\/ai\/orchestra\/[^/]+\/?$/.test(location.pathname);
+  const [workflowDrafts, setWorkflowDrafts] = useState<Record<string, Record<string, OrchestraSettings>>>({});
   const routeSegment = location.pathname.replace(/^\//, '').split('/')[0];
   const shouldLoadCustomers = ['crm', 'orders', 'segmentation', 'automation', 'reports', 'messages'].includes(routeSegment);
   const shouldLoadProducts = ['crm', 'orders', 'catalog', 'products', 'automation', 'messages', 'meta-verification'].includes(routeSegment);
@@ -330,17 +336,19 @@ export default function App() {
             element={
               <div
                 className={`light-mode bg-slate-50 text-slate-900 flex flex-col font-sans transition-colors duration-200 ${
-                  activeTab === 'messages' ? 'h-screen overflow-hidden' : 'min-h-screen'
+                  isOrchestraEditor ? 'h-dvh overflow-hidden' : activeTab === 'messages' ? 'h-screen overflow-hidden' : 'min-h-screen'
                 }`}
               >
-                <Header
-                  onChangeTab={handleTabChange}
-                  currentUser={currentUser}
-                  unreadMessagesCount={unreadMessagesCount}
-                  onOpenLoginModal={() => setIsLoginOpen(true)}
-                />
+                {!isOrchestraEditor && (
+                  <Header
+                    onChangeTab={handleTabChange}
+                    currentUser={currentUser}
+                    unreadMessagesCount={unreadMessagesCount}
+                    onOpenLoginModal={() => setIsLoginOpen(true)}
+                  />
+                )}
 
-                {hasDataError && (
+                {!isOrchestraEditor && hasDataError && (
                   <div
                     role="alert"
                     className="px-4 py-2 text-center text-xs font-bold bg-amber-50 text-amber-800 border-b border-amber-200"
@@ -351,7 +359,7 @@ export default function App() {
 
                 <main
                   className={`flex-1 w-full ${
-                    activeTab === 'messages'
+                    activeTab === 'messages' || isOrchestraEditor
                       ? 'p-0 flex flex-col min-h-0 overflow-hidden'
                       : 'max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6'
                   }`}
@@ -567,6 +575,27 @@ export default function App() {
               element={
                 hasPermission(Permission.AI_VIEW) ? (
                   <AiManagementView />
+                ) : (
+                  <Navigate to="/crm" replace />
+                )
+              }
+            />
+            <Route
+              path="/ai/orchestra/:workflowId"
+              element={
+                hasPermission(Permission.AI_VIEW) ? (
+                  <AiOrchestraWorkflowPage
+                    canManage={hasPermission(Permission.AI_MANAGE)}
+                    drafts={workflowDrafts[currentUser.id] ?? {}}
+                    onDraftChange={(id, draft) => {
+                      setWorkflowDrafts((previous) => {
+                        const next = { ...previous[currentUser.id] };
+                        if (draft) next[id] = draft;
+                        else delete next[id];
+                        return { ...previous, [currentUser.id]: next };
+                      });
+                    }}
+                  />
                 ) : (
                   <Navigate to="/crm" replace />
                 )

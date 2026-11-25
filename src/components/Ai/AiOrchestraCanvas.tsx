@@ -25,6 +25,9 @@ export interface OrchestraNode {
   iconClass: string;
   position: CanvasNodePosition;
   disabled?: boolean;
+  disconnected?: boolean;
+  fromInput?: true;
+  fromRouter?: boolean;
   trigger?: string;
 }
 
@@ -45,10 +48,31 @@ type Gesture = {
   start: CanvasNodePosition;
   view: OrchestraViewport;
 } & (
-  | { kind: 'pan' }
+  | { kind: 'pan'; targetId?: string }
   | { kind: 'box'; anchor: CanvasNodePosition }
   | { kind: 'nodes'; targetId: string; origins: Record<string, CanvasNodePosition> }
+  | { kind: 'connection'; port: ConnectionPort }
 );
+
+type ConnectionPort = {
+  key: string;
+  id: string;
+  sourceId?: string;
+  side: 'from' | 'to';
+  position: CanvasNodePosition;
+  connected: boolean;
+  name: string;
+};
+
+type ConnectionDrop =
+  | { kind: 'connect'; targetId: string; sourceId: string }
+  | { kind: 'disconnect'; targetId: string; sourceId: string }
+  | { kind: 'add'; sourceId: string };
+
+function connectionPath(from: CanvasNodePosition, to: CanvasNodePosition) {
+  const bend = Math.max(35, Math.abs(to.x - from.x) * 0.5);
+  return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x - bend} ${to.y}, ${to.x} ${to.y}`;
+}
 
 const dragThreshold = 4;
 
@@ -63,6 +87,10 @@ export function AiOrchestraCanvas({
   onSelect,
   onMove,
   addControl,
+  renderEdgeAdd,
+  onConnectionChange,
+  renderConnectionAdd,
+  renderNodeMenu,
   placement,
   onPlace,
   onCancelPlacement,
@@ -71,9 +99,17 @@ export function AiOrchestraCanvas({
   selectedId: string;
   focusRequest: { id: string } | null;
   runPath: string[];
-  onSelect: (id: string) => void;
+  onSelect: (id: string, reason: 'click' | 'drag' | 'box') => void;
   onMove?: (positions: Record<string, CanvasNodePosition>) => void;
   addControl?: ReactNode;
+  renderEdgeAdd?: (label: string) => ReactNode;
+  onConnectionChange?: (targetId: string, connected: boolean, fromInput?: boolean) => void;
+  renderConnectionAdd?: (
+    position: CanvasNodePosition | undefined,
+    fromInput: boolean,
+    close: () => void,
+  ) => ReactNode;
+  renderNodeMenu: (node: OrchestraNode, scale: number) => ReactNode;
   placement: { label: string; icon: LucideIcon; style: string } | null;
   onPlace: (position: CanvasNodePosition) => void;
   onCancelPlacement: () => void;
@@ -91,6 +127,17 @@ export function AiOrchestraCanvas({
   const [box, setBox] = useState<OrchestraSelectionBox | null>(null);
   const [selection, setSelection] = useState<{ primaryId: string; ids: Set<string> } | null>(null);
   const [panning, setPanning] = useState(false);
+  const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
+  const [connection, setConnection] = useState<{
+    port: ConnectionPort;
+    point: CanvasNodePosition;
+    overPort: boolean;
+  } | null>(null);
+  const [connectionAdd, setConnectionAdd] = useState<{
+    anchor: CanvasNodePosition;
+    position?: CanvasNodePosition;
+    fromInput: boolean;
+  } | null>(null);
 
   useLayoutEffect(() => {
     const element = container.current;
@@ -119,7 +166,8 @@ export function AiOrchestraCanvas({
     [drag, nodes],
   );
   const [entry, router, ...branches] = visibleNodes;
-  const routerHeight = orchestraRouterHeight(branches.length);
+  const routedBranches = branches.filter((node) => node.fromRouter);
+  const routerHeight = orchestraRouterHeight(routedBranches.length);
   const nodeHeight = (id: string) => (id === router.id ? routerHeight : orchestraNodeHeight);
   const bounds = nodes.reduce(
     (box, { id, position }) => ({
@@ -277,13 +325,77 @@ export function AiOrchestraCanvas({
       ? selection.ids
       : null;
 
-  function selectSingle(id: string) {
+  function selectSingle(id: string, reason: 'click' | 'drag' = 'click') {
     setSelection(null);
-    onSelect(id);
+    onSelect(id, reason);
+  }
+
+  function leaveEdge(event: ReactPointerEvent, edgeKey: string) {
+    const next = event.relatedTarget;
+    if (
+      next instanceof Element &&
+      next.closest('[data-orchestra-edge-hover]')?.getAttribute('data-orchestra-edge-hover') ===
+        edgeKey
+    ) {
+      return;
+    }
+    setHoveredEdge((current) => (current === edgeKey ? null : current));
+  }
+
+  function startConnection(event: ReactPointerEvent<HTMLButtonElement>, port: ConnectionPort) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    if (!event.isPrimary || gesture.current) return;
+    setHoveredEdge(null);
+    gesture.current = {
+      kind: 'connection',
+      pointerId: event.pointerId,
+      start: { x: event.clientX, y: event.clientY },
+      view,
+      port,
+    };
+    container.current?.focus({ preventScroll: true });
+    container.current?.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  function openConnectionPicker(port: ConnectionPort, anchor: CanvasNodePosition) {
+    if (renderConnectionAdd) setConnectionAdd({ anchor, fromInput: port.id === entry.id });
+  }
+
+  function connectionDrop(
+    event: ReactPointerEvent,
+    active: Extract<Gesture, { kind: 'connection' }>,
+  ): ConnectionDrop | undefined {
+    const element = document.elementFromPoint(event.clientX, event.clientY);
+    const { port } = active;
+    const destination = element?.closest<HTMLElement>('[data-orchestra-port]')?.dataset;
+    const id = destination?.orchestraPort;
+    if (id && destination.side !== port.side) {
+      const sourceId = port.side === 'from' ? port.id : id;
+      const targetId = port.side === 'to' ? port.id : id;
+      if (
+        (port.side === 'from' || !port.connected) &&
+        (targetId !== router.id || sourceId === entry.id) &&
+        !edges.some((edge) => edge.sourceId === sourceId && edge.id === targetId && edge.connected)
+      ) {
+        return { kind: 'connect', targetId, sourceId };
+      }
+    }
+    if (
+      element === container.current ||
+      element?.matches('[data-orchestra-background], path[data-orchestra-edge-hover]')
+    ) {
+      if (port.side === 'from') return { kind: 'add', sourceId: port.id };
+      if (port.connected && port.sourceId) {
+        return { kind: 'disconnect', targetId: port.id, sourceId: port.sourceId };
+      }
+    }
   }
 
   function startGesture(event: ReactPointerEvent, node?: OrchestraNode) {
     if (!event.isPrimary || gesture.current || (event.button !== 0 && event.button !== 1)) return;
+    setHoveredEdge(null);
     const base = {
       pointerId: event.pointerId,
       start: { x: event.clientX, y: event.clientY },
@@ -292,15 +404,16 @@ export function AiOrchestraCanvas({
     event.stopPropagation();
 
     if (event.button === 1 || handMode || (!node && event.pointerType === 'touch')) {
-      gesture.current = { ...base, kind: 'pan' };
+      gesture.current = {
+        ...base,
+        kind: 'pan',
+        targetId: event.button === 0 ? node?.id : undefined,
+      };
       setPanning(true);
     } else if (node) {
-      if (!onMove) {
-        selectSingle(node.id);
-        return;
-      }
+      if (!onMove) return;
       const keepGroup = selectedIds && selectedIds.has(node.id) && selectedIds.size > 1;
-      if (!keepGroup) selectSingle(node.id);
+      if (!keepGroup) selectSingle(node.id, 'drag');
       const group = keepGroup ? nodes.filter(({ id }) => selectedIds.has(id)) : [node];
       gesture.current = {
         ...base,
@@ -328,6 +441,16 @@ export function AiOrchestraCanvas({
       setViewport({ ...active.view, x: active.view.x + delta.x, y: active.view.y + delta.y });
     } else if (active.kind === 'box') {
       setBox(moved ? orchestraSelectionBox(active.anchor, pointInCanvas(event)) : null);
+    } else if (active.kind === 'connection') {
+      setConnection(
+        moved
+          ? {
+              port: active.port,
+              point: orchestraCanvasPosition(active.view, pointInCanvas(event)),
+              overPort: connectionDrop(event, active)?.kind === 'connect',
+            }
+          : null,
+      );
     } else {
       setDrag(moved ? moveOrchestraNodes(active.origins, delta, active.view.scale) : null);
     }
@@ -340,11 +463,14 @@ export function AiOrchestraCanvas({
     setBox(null);
     setDrag(null);
     setPanning(false);
+    setConnection(null);
     if (event.type !== 'pointerup') return;
 
     const delta = { x: event.clientX - active.start.x, y: event.clientY - active.start.y };
     const moved = Math.hypot(delta.x, delta.y) >= dragThreshold;
-    if (active.kind === 'box') {
+    if (active.kind === 'pan') {
+      if (!moved && active.targetId) selectSingle(active.targetId);
+    } else if (active.kind === 'box') {
       const ids = moved
         ? nodesInBox(orchestraSelectionBox(active.anchor, pointInCanvas(event)), active.view)
         : new Set<string>();
@@ -352,10 +478,29 @@ export function AiOrchestraCanvas({
         ? selectedId
         : (ids.values().next().value ?? selectedId);
       setSelection({ primaryId, ids });
-      if (ids.size) onSelect(primaryId);
-    } else if (active.kind === 'nodes') {
+      if (ids.size) onSelect(primaryId, 'box');
+    } else if (active.kind === 'connection') {
       if (!moved) {
-        if (Object.keys(active.origins).length > 1) selectSingle(active.targetId);
+        if (active.port.side === 'from') openConnectionPicker(active.port, pointInCanvas(event));
+        return;
+      }
+      const drop = connectionDrop(event, active);
+      if (drop?.kind === 'connect') {
+        onConnectionChange?.(drop.targetId, true, drop.sourceId === entry.id);
+      } else if (drop?.kind === 'disconnect') {
+        onConnectionChange?.(drop.targetId, false, drop.sourceId === entry.id);
+      } else if (drop?.kind === 'add' && renderConnectionAdd) {
+        const anchor = pointInCanvas(event);
+        const position = orchestraCanvasPosition(active.view, anchor);
+        setConnectionAdd({
+          anchor,
+          position: { ...position, y: position.y - orchestraNodeHeight / 2 },
+          fromInput: drop.sourceId === entry.id,
+        });
+      }
+    } else {
+      if (!moved) {
+        selectSingle(active.targetId);
         return;
       }
       setViewport(active.view);
@@ -382,25 +527,90 @@ export function AiOrchestraCanvas({
     return branchListTop + (index + 0.5) * branchRowHeight;
   }
 
-  function drawEdge(from: OrchestraNode, to: OrchestraNode, portY = nodeHeight(from.id) / 2) {
-    const startX = from.position.x + nodeWidth;
-    const endX = to.position.x;
-    const startY = from.position.y + portY;
-    const endY = to.position.y + nodeHeight(to.id) / 2;
-    const bend = Math.max(35, Math.abs(endX - startX) * 0.5);
+  function makeEdge(from: OrchestraNode, to: OrchestraNode, portY = nodeHeight(from.id) / 2) {
+    const source = { x: from.position.x + nodeWidth, y: from.position.y + portY };
+    const split =
+      to.fromInput && to.fromRouter
+        ? Math.min(15, 9 / view.scale) * (from.id === entry.id ? -1 : 1)
+        : 0;
+    const target = { x: to.position.x, y: to.position.y + nodeHeight(to.id) / 2 + split };
     const active = runPath.includes(from.id) && runPath.includes(to.id);
     const selected = (selectedIds?.has(to.id) ?? to.id === selectedId) && !to.disabled;
-    return (
-      <path
-        key={to.id}
-        d={`M ${startX} ${startY} C ${startX + bend} ${startY}, ${endX - bend} ${endY}, ${endX} ${endY}`}
-        fill="none"
-        stroke={active ? '#059669' : selected ? '#6366f1' : '#a8afbe'}
-        strokeWidth={active ? 2.8 : selected ? 2.1 : 1.5}
-        strokeDasharray={to.disabled ? '5 5' : undefined}
-      />
-    );
+    // The two Bezier control points are symmetrical around the endpoints' midpoint.
+    return {
+      id: to.id,
+      sourceId: from.id,
+      key: `${from.id}:${to.id}`,
+      from: source,
+      to: target,
+      connected: !to.disconnected,
+      name: `${from.title} → ${to.title}`,
+      label: `Thêm node trên đường nối từ ${from.title} đến ${to.title}`,
+      x: view.x + ((source.x + target.x) / 2) * view.scale,
+      y: view.y + ((source.y + target.y) / 2) * view.scale,
+      stroke: active ? '#059669' : selected ? '#6366f1' : '#a8afbe',
+      strokeWidth: active ? 2.8 : selected ? 2.1 : 1.5,
+      disabled: to.disabled,
+    };
   }
+
+  const edges = [
+    makeEdge(entry, router),
+    ...routedBranches.map((node, index) => makeEdge(router, node, branchPort(index))),
+    ...branches.filter((node) => node.fromInput).map((node) => makeEdge(entry, node)),
+  ];
+  const ports: ConnectionPort[] = edges.map((edge) => ({
+    key: edge.key,
+    id: edge.id,
+    sourceId: edge.sourceId,
+    side: 'to',
+    name: edge.name,
+    connected: edge.connected,
+    position: edge.to,
+  }));
+  ports.push({
+    key: entry.id,
+    id: entry.id,
+    side: 'from',
+    name: entry.title,
+    connected:
+      !router.disconnected || branches.some((node) => node.fromInput && !node.disconnected),
+    position: edges[0].from,
+  });
+  routedBranches.forEach((node, index) => {
+    const edge = edges[index + 1];
+    ports.push({
+      key: `${node.id}:from`,
+      id: router.id,
+      side: 'from',
+      name: router.title,
+      connected: edge.connected,
+      position: edge.from,
+    });
+  });
+  if (!routedBranches.length) {
+    ports.push({
+      key: router.id,
+      id: router.id,
+      side: 'from',
+      name: router.title,
+      connected: false,
+      position: { x: router.position.x + nodeWidth, y: router.position.y + routerHeight / 2 },
+    });
+  }
+
+  const showPorts = !placement && !drag && !panning && !box;
+  const showNodeControls = showPorts && !connection;
+  const edgeAddAnchors =
+    renderEdgeAdd && showNodeControls
+      ? edges.filter(
+          ({ connected, x, y }) => connected && x > 0 && x < size.width && y > 0 && y < size.height,
+        )
+      : [];
+  const movingInput =
+    connection?.port.side === 'to' && connection.port.connected
+      ? edges.find(({ key }) => key === connection.port.key)
+      : undefined;
 
   return (
     <section
@@ -408,10 +618,18 @@ export function AiOrchestraCanvas({
       tabIndex={-1}
       aria-label="Sơ đồ điều phối"
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || (!placement && !selection)) return;
+        const active = gesture.current;
+        if (event.key !== 'Escape' || (!placement && !selection && active?.kind !== 'connection'))
+          return;
         if (event.target instanceof Element && event.target.closest('[popover]')) return;
         event.preventDefault();
-        if (placement) onCancelPlacement();
+        if (active?.kind === 'connection') {
+          gesture.current = null;
+          setConnection(null);
+          if (event.currentTarget.hasPointerCapture(active.pointerId)) {
+            event.currentTarget.releasePointerCapture(active.pointerId);
+          }
+        } else if (placement) onCancelPlacement();
         else setSelection(null);
       }}
       onMouseDown={(event) => {
@@ -425,7 +643,7 @@ export function AiOrchestraCanvas({
       onPointerUp={endGesture}
       onPointerCancel={endGesture}
       onLostPointerCapture={endGesture}
-      className={`relative min-h-[340px] min-w-0 flex-1 touch-none overflow-clip bg-[#f6f7fb] select-none lg:min-h-0 ${panning ? 'cursor-grabbing' : handMode ? 'cursor-grab' : 'cursor-crosshair'}`}
+      className={`relative min-h-0 min-w-0 flex-1 touch-none overflow-clip bg-[#f6f7fb] select-none ${panning ? 'cursor-grabbing' : handMode ? 'cursor-grab' : 'cursor-crosshair'}`}
       style={{
         backgroundImage: 'radial-gradient(circle, #c5cad7 1px, transparent 1.15px)',
         backgroundSize: `${Math.max(9, 16 * view.scale)}px ${Math.max(9, 16 * view.scale)}px`,
@@ -433,6 +651,7 @@ export function AiOrchestraCanvas({
       }}
     >
       <div
+        data-orchestra-background
         className="absolute inset-0 origin-top-left"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
       >
@@ -440,35 +659,61 @@ export function AiOrchestraCanvas({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
         >
-          {drawEdge(entry, router)}
-          {branches.map((node, index) => drawEdge(router, node, branchPort(index)))}
+          {edges
+            .filter((edge) => edge.connected && edge !== movingInput)
+            .map((edge) => (
+              <path
+                key={edge.key}
+                data-orchestra-edge={edge.id}
+                data-source-node={edge.sourceId}
+                d={connectionPath(edge.from, edge.to)}
+                fill="none"
+                stroke={edge.stroke}
+                strokeWidth={edge.strokeWidth}
+                strokeDasharray={edge.disabled ? '5 5' : undefined}
+              />
+            ))}
+          {edgeAddAnchors.map((edge) => (
+            <path
+              key={`hover:${edge.key}`}
+              data-orchestra-edge-hover={edge.key}
+              d={connectionPath(edge.from, edge.to)}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={12}
+              vectorEffect="non-scaling-stroke"
+              pointerEvents="stroke"
+              onPointerEnter={(event) => {
+                if (event.pointerType !== 'touch' && !gesture.current) setHoveredEdge(edge.key);
+              }}
+              onPointerLeave={(event) => leaveEdge(event, edge.key)}
+            />
+          ))}
+          {connection && (
+            <path
+              data-orchestra-connection-preview
+              d={
+                connection.port.side === 'to' && !movingInput
+                  ? connectionPath(connection.point, connection.port.position)
+                  : connectionPath(movingInput?.from ?? connection.port.position, connection.point)
+              }
+              fill="none"
+              stroke={connection.overPort ? '#059669' : '#6366f1'}
+              strokeWidth={2}
+              strokeDasharray="5 5"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
         </svg>
         {visibleNodes.map((node) => {
           const Icon = node.icon;
+          const isEntry = node.id === entry.id;
           const selected = selectedIds?.has(node.id) ?? node.id === selectedId;
           const active = runPath.includes(node.id);
           return (
-            <button
+            <div
               key={node.id}
-              type="button"
-              title={node.title}
-              aria-label={node.title}
-              aria-pressed={selected}
-              onPointerDown={(event) => startGesture(event, node)}
-              onClick={(event) => {
-                if (event.detail === 0) selectSingle(node.id);
-              }}
-              onFocus={(event) => {
-                if (gesture.current || !event.currentTarget.matches(':focus-visible')) return;
-                centerAt(
-                  {
-                    x: node.position.x + nodeWidth / 2,
-                    y: node.position.y + nodeHeight(node.id) / 2,
-                  },
-                  Math.max(view.scale, 0.7),
-                );
-              }}
-              className={`absolute flex flex-col justify-center gap-1.5 rounded-xl border bg-white px-2.5 text-left shadow-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600 ${handMode ? 'cursor-grab' : 'cursor-pointer'} ${selected ? 'z-10 ring-2 ring-indigo-200' : ''} ${active ? 'border-emerald-600' : selected ? 'border-indigo-600' : 'border-slate-200 hover:border-indigo-400'}`}
+              className={`group absolute hover:z-20 focus-within:z-20 ${selected ? 'z-10' : ''}`}
               style={{
                 left: node.position.x,
                 top: node.position.y,
@@ -476,57 +721,187 @@ export function AiOrchestraCanvas({
                 height: nodeHeight(node.id),
               }}
             >
-              <span
-                className={`flex w-full items-center gap-2 ${node.id === router.id && branches.length ? 'absolute inset-x-0 top-2.5 px-2.5' : ''}`}
+              <button
+                type="button"
+                title={node.title}
+                aria-label={node.title}
+                aria-pressed={selected}
+                onPointerDown={(event) => startGesture(event, node)}
+                onClick={(event) => {
+                  if (event.detail === 0 || (!onMove && !handMode)) selectSingle(node.id);
+                }}
+                onFocus={(event) => {
+                  if (gesture.current || !event.currentTarget.matches(':focus-visible')) return;
+                  centerAt(
+                    {
+                      x: node.position.x + nodeWidth / 2,
+                      y: node.position.y + nodeHeight(node.id) / 2,
+                    },
+                    Math.max(view.scale, 0.7),
+                  );
+                }}
+                className={`relative flex size-full flex-col border text-left shadow-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600 ${isEntry ? 'rounded-2xl bg-slate-200/85' : 'justify-center gap-1.5 rounded-xl bg-white px-2.5'} ${handMode ? 'cursor-grab' : 'cursor-pointer'} ${selected ? 'ring-2 ring-indigo-200' : ''} ${active ? 'border-emerald-600' : selected ? 'border-indigo-600' : 'border-slate-200 hover:border-indigo-400'}`}
               >
-                <span
-                  className={`grid size-7 shrink-0 place-items-center rounded-md ${node.iconClass}`}
-                >
-                  <Icon aria-hidden="true" data-colored="true" className="size-4 stroke-white!" />
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">
-                  {node.title}
-                </span>
-                {active && (
-                  <Check className="size-4 shrink-0 text-emerald-700" aria-label="Đã đi qua" />
-                )}
-              </span>
-              {node.id === router.id && branches.length ? (
-                <span className="absolute inset-x-2.5 grid" style={{ top: branchListTop }}>
-                  {branches.map((branch) => {
-                    const highlighted = runPath.includes(branch.id);
-                    return (
+                {isEntry ? (
+                  <>
+                    <span className="flex h-6 shrink-0 items-center px-2.5 pr-8 text-[11px] font-bold leading-none tracking-wide text-slate-600">
+                      START
+                    </span>
+                    <span className="flex w-full flex-1 items-center gap-2.5 rounded-2xl bg-white px-3 shadow-sm">
                       <span
-                        key={branch.id}
-                        className="flex min-w-0 items-center"
-                        style={{ height: branchRowHeight }}
+                        className={`grid size-8 shrink-0 place-items-center rounded-xl shadow-sm ${node.iconClass}`}
                       >
-                        <span
-                          title={branch.title}
-                          className={`block h-6 w-full truncate rounded-md px-2 py-1 text-[11px] leading-4 ${highlighted ? 'bg-emerald-50 font-medium text-emerald-800' : branch.disabled ? 'bg-slate-50 text-slate-500' : 'bg-indigo-50/75 text-indigo-900'}`}
-                        >
-                          {branch.title}
-                        </span>
+                        <Icon
+                          aria-hidden="true"
+                          data-colored="true"
+                          className="size-4.5 stroke-white!"
+                        />
                       </span>
-                    );
-                  })}
-                </span>
-              ) : (
-                <span className="w-full truncate rounded-md bg-slate-50 px-2 py-1.5 text-[11px] text-slate-600">
-                  {node.disabled ? 'Đã tắt · ' : node.trigger ? `${node.trigger} · ` : ''}
-                  {node.detail}
-                </span>
-              )}
-              {node.id !== entry.id && <Port side="left" y={nodeHeight(node.id) / 2} />}
-              {node.id === entry.id && <Port side="right" y={nodeHeight(node.id) / 2} />}
-              {node.id === router.id &&
-                branches.map((branch, index) => (
-                  <Port key={branch.id} side="right" y={branchPort(index)} />
-                ))}
-            </button>
+                      <span className="min-w-0 flex-1 truncate text-base font-bold text-slate-900 uppercase">
+                        {node.title}
+                      </span>
+                      {active && (
+                        <Check
+                          className="size-4 shrink-0 text-emerald-700"
+                          aria-label="Đã đi qua"
+                        />
+                      )}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span
+                      className={`flex w-full items-center gap-2 ${node.id === router.id && routedBranches.length ? 'absolute inset-x-0 top-2.5 px-2.5' : ''}`}
+                    >
+                      <span
+                        className={`grid size-7 shrink-0 place-items-center rounded-md ${node.iconClass}`}
+                      >
+                        <Icon
+                          aria-hidden="true"
+                          data-colored="true"
+                          className="size-4 stroke-white!"
+                        />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">
+                        {node.title}
+                      </span>
+                      {active && (
+                        <Check
+                          className="size-4 shrink-0 text-emerald-700"
+                          aria-label="Đã đi qua"
+                        />
+                      )}
+                    </span>
+                    {node.id === router.id && routedBranches.length ? (
+                      <span className="absolute inset-x-2.5 grid" style={{ top: branchListTop }}>
+                        {routedBranches.map((branch) => {
+                          const highlighted = runPath.includes(branch.id);
+                          return (
+                            <span
+                              key={branch.id}
+                              className="flex min-w-0 items-center"
+                              style={{ height: branchRowHeight }}
+                            >
+                              <span
+                                title={branch.title}
+                                className={`block h-6 w-full truncate rounded-md px-2 py-1 text-[11px] leading-4 ${highlighted ? 'bg-emerald-50 font-medium text-emerald-800' : branch.disabled ? 'bg-slate-50 text-slate-500' : 'bg-indigo-50/75 text-indigo-900'}`}
+                              >
+                                {branch.title}
+                              </span>
+                            </span>
+                          );
+                        })}
+                      </span>
+                    ) : (
+                      <span className="w-full truncate rounded-md bg-slate-50 px-2 py-1.5 text-[11px] text-slate-600">
+                        {node.disabled ? 'Đã tắt · ' : node.trigger ? `${node.trigger} · ` : ''}
+                        {node.detail}
+                      </span>
+                    )}
+                  </>
+                )}
+              </button>
+              {showNodeControls && renderNodeMenu(node, view.scale)}
+            </div>
           );
         })}
       </div>
+
+      {showPorts &&
+        ports.map((port) => {
+          const { position, side, connected } = port;
+          const label = `${side === 'from' ? 'Kéo để nối thêm dây' : connected ? 'Kéo để tháo dây' : 'Kéo để nối dây'} · ${port.name}`;
+          return (
+            <div
+              key={port.key}
+              className="pointer-events-none absolute z-20 grid size-4 -translate-x-1/2 -translate-y-1/2 place-items-center"
+              style={{
+                left: view.x + position.x * view.scale,
+                top: view.y + position.y * view.scale,
+              }}
+            >
+              {onConnectionChange ? (
+                <button
+                  type="button"
+                  data-orchestra-port={port.id}
+                  data-side={side}
+                  data-source-node={port.sourceId}
+                  aria-label={label}
+                  title={label}
+                  className="pointer-events-auto grid size-full cursor-crosshair place-items-center rounded-full hover:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                  onPointerDown={(event) => startConnection(event, port)}
+                  onClick={(event) => {
+                    if (event.detail !== 0 || gesture.current) return;
+                    if (side === 'to')
+                      onConnectionChange(port.id, !connected, port.sourceId === entry.id);
+                    else
+                      openConnectionPicker(port, {
+                        x: view.x + position.x * view.scale,
+                        y: view.y + position.y * view.scale,
+                      });
+                  }}
+                >
+                  <Port connected={connected} />
+                </button>
+              ) : (
+                <Port connected={connected} />
+              )}
+            </div>
+          );
+        })}
+
+      {connectionAdd && renderConnectionAdd && (
+        <div
+          className="pointer-events-none absolute z-20"
+          style={{ left: connectionAdd.anchor.x, top: connectionAdd.anchor.y }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          {renderConnectionAdd(connectionAdd.position, connectionAdd.fromInput, () =>
+            setConnectionAdd(null),
+          )}
+        </div>
+      )}
+
+      {renderEdgeAdd &&
+        edgeAddAnchors.map((anchor) => (
+          <div
+            key={anchor.key}
+            data-orchestra-edge-hover={anchor.key}
+            className={`pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 [&>[popover]]:pointer-events-auto [&>button:focus-visible]:pointer-events-auto [&>button:focus-visible]:opacity-100 [&>button[aria-expanded=true]]:pointer-events-auto [&>button[aria-expanded=true]]:opacity-100 ${hoveredEdge === anchor.key ? '[&>button]:pointer-events-auto [&>button]:opacity-100' : '[&>button]:pointer-events-none [&>button]:opacity-0'}`}
+            style={{ left: anchor.x, top: anchor.y }}
+            onPointerLeave={(event) => leaveEdge(event, anchor.key)}
+            onPointerDown={(event) => {
+              if (
+                event.button !== 1 ||
+                (event.target instanceof Element && event.target.closest('[popover]'))
+              ) {
+                event.stopPropagation();
+              }
+            }}
+          >
+            {renderEdgeAdd(anchor.label)}
+          </div>
+        ))}
 
       {box && (
         <div
@@ -732,12 +1107,11 @@ export function AiOrchestraCanvas({
   );
 }
 
-function Port({ side, y }: { side: 'left' | 'right'; y: number }) {
+function Port({ connected }: { connected: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`pointer-events-none absolute block size-2 -translate-y-1/2 rounded-full border border-slate-300 bg-white ${side === 'left' ? '-left-1' : '-right-1'}`}
-      style={{ top: y }}
+      className={`pointer-events-none block size-2 rounded-full border bg-white ${connected ? 'border-slate-400' : 'border-indigo-500'}`}
     />
   );
 }

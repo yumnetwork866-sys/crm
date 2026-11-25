@@ -314,6 +314,21 @@ model AiConfiguration {
   updatedAt          DateTime @updatedAt
 }
 
+model AiOrchestraWorkflow {
+  id          String   @id @default(uuid())
+  name        String
+  description String   @default("")
+  kind        String   @default("workflow")
+  icon        String   @default("bot")
+  tags        String[] @default([])
+  createdBy   String
+  settings    Json     @default("{\"scenarios\":[]}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([updatedAt])
+}
+
 model AiKnowledgeDocument {
   id        String   @id @default(uuid())
   title     String

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -11,13 +12,14 @@ import {
   GitBranch,
   MessageSquare,
   PanelRight,
+  Pencil,
   Play,
   RotateCcw,
   Search,
   Sparkles,
   Trash2,
   UserRound,
-  Workflow,
+  UserRoundPen,
   X,
 } from 'lucide-react';
 import { matchScenario, resolveOrchestraSettings } from '../../../shared/aiOrchestraSettings';
@@ -25,6 +27,7 @@ import type {
   AutoLearningSettings,
   CanvasNodePosition,
   OrchestraSettings,
+  OrchestraWorkflowDetails,
   ScenarioActionType,
   ScenarioFlow,
   ScenarioTriggerType,
@@ -34,8 +37,17 @@ import { ActionToast } from '../Common/ActionToast';
 import { AiOrchestraCanvas, orchestraNodeHeight, orchestraRouterHeight } from './AiOrchestraCanvas';
 import type { OrchestraNode } from './AiOrchestraCanvas';
 import { AiOrchestraAddNode, normalizeNodeSearch } from './AiOrchestraAddNode';
+import { AiOrchestraNodeMenu } from './AiOrchestraNodeMenu';
+import { AiOrchestraWorkflowMetadataDialog } from './AiOrchestraWorkflowMetadataDialog';
+import { OrchestraWorkflowIconBadge } from './OrchestraWorkflowAppearance';
 import { orchestraNodeSections } from './orchestraNodeCatalog';
 import type { AddableOrchestraNode } from './orchestraNodeCatalog';
+import {
+  orchestraListPath,
+  orchestraWorkflowEndpoint,
+  orchestraWorkflowKey,
+  orchestraWorkflowsKey,
+} from './orchestraWorkflows';
 
 interface AutoLearnedItem {
   id: string;
@@ -45,9 +57,9 @@ interface AutoLearnedItem {
   enabled: boolean;
 }
 
-const settingsKey = ['ai', 'orchestra'] as const;
-const insightsKey = [...settingsKey, 'insights'] as const;
+const insightsKey = ['ai', 'orchestra', 'insights'] as const;
 const entryId = 'node_start';
+const entryTitle = 'User Input';
 const routerId = 'node_classifier';
 const nodeOptions = orchestraNodeSections.flatMap(({ options }) => options);
 const classifierOption = nodeOptions.find(({ existing }) => existing === 'classifier');
@@ -130,24 +142,34 @@ function errorMessage(error: unknown, fallback: string) {
 }
 
 export function AiOrchestraPanel({
+  workflowId,
   canManage,
   draft,
   setDraft,
 }: {
+  workflowId: string;
   canManage: boolean;
   draft: OrchestraSettings | null;
   setDraft: (draft: OrchestraSettings | null) => void;
 }) {
   const queryClient = useQueryClient();
+  const settingsKey = orchestraWorkflowKey(workflowId);
+  const endpoint = orchestraWorkflowEndpoint(workflowId);
   const [activeId, selectNode] = useState(routerId);
   const [layoutVersion, resetViewport] = useState(0);
   const [panel, setPanel] = useState<'settings' | 'preview'>('settings');
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [actionFocusRequest, requestActionFocus] = useState(0);
   const [focusRequest, requestFocus] = useState<{ id: string } | null>(null);
-  const [placement, setPlacement] = useState<AddableOrchestraNode | null>(null);
+  const [placement, setPlacement] = useState<
+    (AddableOrchestraNode & { fromInput?: boolean }) | null
+  >(null);
+  const [metadataOpen, setMetadataOpen] = useState(false);
   const navigatorDialog = useRef<HTMLDialogElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const inspectorBody = useRef<HTMLDivElement>(null);
+  const inspectorHeading = useRef<HTMLHeadingElement>(null);
+  const inspectorToggle = useRef<HTMLButtonElement>(null);
   const inspectorId = useId();
   const [run, setRun] = useState<{ matched: ScenarioFlow | null } | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -157,8 +179,11 @@ export function AiOrchestraPanel({
   const settingsQuery = useQuery({
     queryKey: settingsKey,
     queryFn: async () => {
-      const response = await api.get<{ orchestraSettings: OrchestraSettings }>('/ai/orchestra');
-      return resolveOrchestraSettings(response.orchestraSettings);
+      const response = await api.get<OrchestraWorkflowDetails>(endpoint);
+      return {
+        ...response,
+        orchestraSettings: resolveOrchestraSettings(response.orchestraSettings),
+      };
     },
   });
   const insightsQuery = useQuery({
@@ -170,20 +195,23 @@ export function AiOrchestraPanel({
     setToast({ message: errorMessage(error, fallback), type: 'error' });
 
   const save = useMutation({
-    mutationFn: async (settings: OrchestraSettings) =>
-      (await api.put<{ orchestraSettings: OrchestraSettings }>('/ai/orchestra', settings))
-        .orchestraSettings,
+    mutationFn: (settings: OrchestraSettings) =>
+      api.put<OrchestraWorkflowDetails>(endpoint, settings),
     onSuccess: async (saved) => {
       await queryClient.cancelQueries({ queryKey: settingsKey, exact: true });
-      queryClient.setQueryData(settingsKey, resolveOrchestraSettings(saved));
+      queryClient.setQueryData(settingsKey, {
+        ...saved,
+        orchestraSettings: resolveOrchestraSettings(saved.orchestraSettings),
+      });
+      void queryClient.invalidateQueries({ queryKey: orchestraWorkflowsKey, exact: true });
       setDraft(null);
-      setToast({ message: 'Đã lưu cấu hình Orchestra.', type: 'success' });
+      setToast({ message: 'Đã lưu workflow.', type: 'success' });
     },
     onError: (error) => notifyError(error, 'Không lưu được cấu hình.'),
   });
 
   const learn = useMutation({
-    mutationFn: () => api.post<{ added: number }>('/ai/orchestra/learn-now'),
+    mutationFn: () => api.post<{ added: number }>(`${endpoint}/learn-now`),
     onSuccess: ({ added }) => {
       void queryClient.invalidateQueries({ queryKey: insightsKey });
       setToast({ message: `Đã thêm ${added} mục kiến thức từ hội thoại.`, type: 'success' });
@@ -207,10 +235,23 @@ export function AiOrchestraPanel({
     }
   }, [activeId, inspectorId, inspectorOpen, panel]);
 
-  const current = draft ?? settingsQuery.data;
-  if (!current) {
+  useEffect(() => {
+    if (inspectorOpen) inspectorHeading.current?.focus({ preventScroll: true });
+  }, [inspectorOpen]);
+
+  useEffect(() => {
+    if (actionFocusRequest) {
+      inspectorBody.current?.querySelector<HTMLSelectElement>('[data-orchestra-action]')?.focus();
+    }
+  }, [actionFocusRequest]);
+
+  const current = draft ?? settingsQuery.data?.orchestraSettings;
+  if (!current || !settingsQuery.data) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white px-4 py-12 text-center text-sm text-slate-600">
+      <div className="bg-white px-4 py-12 text-center text-sm text-slate-600">
+        <Link to={orchestraListPath} className={`${button} mb-4`}>
+          <ArrowLeft className="size-4" /> Về danh sách workflow
+        </Link>
         {settingsQuery.isPending ? (
           <p role="status">Đang tải cấu hình Orchestra…</p>
         ) : (
@@ -232,12 +273,14 @@ export function AiOrchestraPanel({
   }
 
   const editable = canManage && !save.isPending;
-  const { scenarios, autoLearning, canvasPositions = {} } = current;
+  const { scenarios, autoLearning, canvasPositions = {}, disconnected } = current;
+  const disconnectedScenarioIds = new Set(disconnected?.scenarioIds);
   const ordered = [...scenarios].sort(
     (a, b) =>
       Number(a.triggerType === 'fallback') - Number(b.triggerType === 'fallback') ||
       a.priority - b.priority,
   );
+  const routedCount = scenarios.filter((item) => !item.fromInput || item.fromRouter).length;
   const insights = insightsQuery.data ?? [];
   const scenario = scenarios.find((item) => scenarioNodeId(item.id) === activeId);
   const selectedId = scenario || activeId === entryId ? activeId : routerId;
@@ -245,10 +288,10 @@ export function AiOrchestraPanel({
   const nodes: OrchestraNode[] = [
     {
       id: entryId,
-      title: 'Tin nhắn đến',
+      title: entryTitle,
       detail: 'Nội dung khách hàng gửi',
-      icon: MessageSquare,
-      iconClass: 'bg-sky-700',
+      icon: UserRoundPen,
+      iconClass: 'bg-blue-600',
       position: canvasPositions[entryId] ?? { x: 0, y: middle },
     },
     {
@@ -257,9 +300,10 @@ export function AiOrchestraPanel({
       detail: `${scenarios.filter((item) => item.enabled).length} kịch bản đang bật`,
       icon: classifierOption?.icon ?? GitBranch,
       iconClass: classifierOption?.style ?? 'bg-emerald-600 text-white',
+      disconnected: disconnected?.input,
       position: canvasPositions[routerId] ?? {
         x: 277,
-        y: middle + (orchestraNodeHeight - orchestraRouterHeight(ordered.length)) / 2,
+        y: middle + (orchestraNodeHeight - orchestraRouterHeight(routedCount)) / 2,
       },
     },
     ...ordered.map((item, index): OrchestraNode => {
@@ -276,6 +320,9 @@ export function AiOrchestraPanel({
         position: canvasPositions[id] ??
           canvasPositions[legacyId] ?? { x: 554, y: 30 + index * 106 },
         disabled: !item.enabled,
+        disconnected: disconnectedScenarioIds.has(item.id),
+        fromInput: item.fromInput,
+        fromRouter: !item.fromInput || !!item.fromRouter,
         trigger: triggerLabels[item.triggerType],
       };
     }),
@@ -284,7 +331,54 @@ export function AiOrchestraPanel({
   const selectedNode = nodes.find(({ id }) => id === selectedId) ?? nodes[1];
 
   function updateScenarios(next: ScenarioFlow[], nextPositions = canvasPositions) {
-    setDraft({ ...current, autoLearning, scenarios: next, canvasPositions: nextPositions });
+    setDraft({
+      ...current,
+      autoLearning,
+      scenarios: next,
+      canvasPositions: nextPositions,
+      disconnected: disconnected && {
+        ...disconnected,
+        scenarioIds: next.filter(({ id }) => disconnectedScenarioIds.has(id)).map(({ id }) => id),
+      },
+    });
+    setRun(null);
+  }
+
+  function updateConnection(targetId: string, connected: boolean, fromInput = false) {
+    let input = disconnected?.input ?? false;
+    let nextScenarios = scenarios;
+    if (targetId === routerId) {
+      input = !connected;
+    } else {
+      const target = scenarios.find(({ id }) => scenarioNodeId(id) === targetId);
+      if (!target) return;
+      const wasConnected = !disconnectedScenarioIds.has(target.id);
+      const direct = fromInput ? connected : wasConnected && target.fromInput === true;
+      const routed = fromInput
+        ? wasConnected && (!target.fromInput || target.fromRouter === true)
+        : connected;
+      if (direct || routed) {
+        disconnectedScenarioIds.delete(target.id);
+        nextScenarios = scenarios.map((item) =>
+          item === target
+            ? {
+                ...item,
+                fromInput: direct || undefined,
+                fromRouter: (direct && routed) || undefined,
+              }
+            : item,
+        );
+      } else {
+        disconnectedScenarioIds.add(target.id);
+      }
+    }
+    const scenarioIds = [...disconnectedScenarioIds];
+    setDraft({
+      ...current,
+      autoLearning,
+      scenarios: nextScenarios,
+      disconnected: input || scenarioIds.length ? { input, scenarioIds } : undefined,
+    });
     setRun(null);
   }
 
@@ -295,8 +389,14 @@ export function AiOrchestraPanel({
     if (locate) requestFocus({ id });
   }
 
-  function startPlacement(option: AddableOrchestraNode) {
-    setPlacement(option);
+  function closeInspector() {
+    setInspectorOpen(false);
+    window.requestAnimationFrame(() => inspectorToggle.current?.focus({ preventScroll: true }));
+  }
+
+  function startPlacement(option: AddableOrchestraNode, fromInput = false) {
+    setPlacement({ ...option, fromInput });
+    setInspectorOpen(false);
     if (window.matchMedia('(max-width: 1023px)').matches) {
       workspace.current?.scrollIntoView({ block: 'start' });
     }
@@ -313,7 +413,13 @@ export function AiOrchestraPanel({
       source,
       position,
       label,
-    }: { source?: ScenarioFlow; position?: CanvasNodePosition; label?: string } = {},
+      fromInput,
+    }: {
+      source?: ScenarioFlow;
+      position?: CanvasNodePosition;
+      label?: string;
+      fromInput?: boolean;
+    } = {},
   ) {
     if (!editable) return;
     const id = `custom_${globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)}`;
@@ -335,6 +441,7 @@ export function AiOrchestraPanel({
           triggerType: 'keyword',
           triggers: [],
           actionType,
+          ...(fromInput ? { fromInput: true } : {}),
         };
     const nodeId = scenarioNodeId(id);
     const nextPositions = position ? { ...canvasPositions, [nodeId]: position } : canvasPositions;
@@ -343,27 +450,125 @@ export function AiOrchestraPanel({
     openNode(nodeId, !position);
   }
 
+  function openPreview() {
+    setPanel('preview');
+    setInspectorOpen(true);
+  }
+
+  function deleteScenario(item: ScenarioFlow) {
+    if (!editable || !window.confirm(`Xóa kịch bản “${item.name}” khỏi bản nháp?`)) return;
+    const id = scenarioNodeId(item.id);
+    const nextPositions = { ...canvasPositions };
+    delete nextPositions[id];
+    updateScenarios(
+      scenarios.filter(({ id: scenarioId }) => scenarioId !== item.id),
+      nextPositions,
+    );
+    if (selectedId === id) selectNode(routerId);
+  }
+
+  function renderNodeMenu(node: OrchestraNode, scale: number) {
+    const item = ordered.find(({ id }) => scenarioNodeId(id) === node.id);
+    const actions: { label: string; onSelect: () => void; danger?: boolean }[] = [
+      { label: 'Chạy thử luồng', onSelect: openPreview },
+      { label: 'Mở cấu hình', onSelect: () => openNode(node.id) },
+    ];
+    if (editable && item) {
+      actions.push(
+        {
+          label: 'Đổi hành động',
+          onSelect: () => {
+            openNode(node.id);
+            requestActionFocus((request) => request + 1);
+          },
+        },
+        {
+          label: 'Sao chép cấu hình',
+          onSelect: async () => {
+            try {
+              await navigator.clipboard.writeText(JSON.stringify(item, null, 2));
+              setToast({ message: 'Đã sao chép cấu hình node.', type: 'success' });
+            } catch {
+              setToast({ message: 'Không sao chép được cấu hình node.', type: 'error' });
+            }
+          },
+        },
+        { label: 'Nhân bản', onSelect: () => addScenario(item.actionType, { source: item }) },
+        { label: 'Xóa', onSelect: () => deleteScenario(item), danger: true },
+      );
+    }
+    const description =
+      item?.description || (item ? actionDetails[item.actionType].description : node.detail);
+    return (
+      <AiOrchestraNodeMenu
+        title={node.title}
+        description={description}
+        actions={actions}
+        scale={scale}
+      />
+    );
+  }
+
   function updateLearning(patch: Partial<AutoLearningSettings>) {
     setDraft({ ...current, scenarios, autoLearning: { ...autoLearning, ...patch } });
   }
 
   const runPath = run
-    ? [entryId, routerId, ...(run.matched ? [scenarioNodeId(run.matched.id)] : [])]
+    ? [
+        entryId,
+        ...(disconnected?.input || run.matched?.fromInput ? [] : [routerId]),
+        ...(run.matched ? [scenarioNodeId(run.matched.id)] : []),
+      ]
     : [];
-  const learningDirty = settingsQuery.data?.autoLearning !== autoLearning;
+  const reachableScenarios = scenarios.filter(
+    ({ id, fromInput }) => !disconnectedScenarioIds.has(id) && (fromInput || !disconnected?.input),
+  );
+  const learningDirty = settingsQuery.data.orchestraSettings.autoLearning !== autoLearning;
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-white">
       {toast && (
         <ActionToast message={toast.message} variant={toast.type} onClose={() => setToast(null)} />
       )}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200 px-3 py-2.5 sm:px-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200 px-3 py-2.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700">
-            <Workflow className="size-5" />
-          </span>
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">Orchestra</h2>
+          <Link
+            to={orchestraListPath}
+            className={iconButton}
+            aria-label="Về danh sách workflow"
+            title="Về danh sách workflow"
+          >
+            <ArrowLeft className="size-4" />
+          </Link>
+          <OrchestraWorkflowIconBadge
+            icon={settingsQuery.data.workflow.icon}
+            kind={settingsQuery.data.workflow.kind}
+            className="size-9 rounded-lg"
+            iconClassName="size-5"
+          />
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <h1
+                className="truncate text-sm font-semibold text-slate-900"
+                title={settingsQuery.data.workflow.name}
+              >
+                {settingsQuery.data.workflow.name}
+              </h1>
+              {canManage && (
+                <button
+                  type="button"
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-45"
+                  aria-label="Sửa tên và mô tả workflow"
+                  title="Sửa tên và mô tả workflow"
+                  aria-haspopup="dialog"
+                  disabled={save.isPending}
+                  onClick={() => setMetadataOpen(true)}
+                >
+                  <Pencil className="size-3.5" />
+                  <span className="hidden sm:inline">Sửa thông tin</span>
+                </button>
+              )}
+            </div>
             <p role="status" className={`text-xs ${draft ? 'text-amber-700' : 'text-slate-500'}`}>
               {draft ? 'Có thay đổi chưa lưu' : canManage ? 'Đã đồng bộ' : 'Chỉ xem'}
             </p>
@@ -383,20 +588,19 @@ export function AiOrchestraPanel({
             className={`${button} text-indigo-700 aria-pressed:border-indigo-200 aria-pressed:bg-indigo-50`}
             aria-pressed={inspectorOpen && panel === 'preview'}
             aria-controls={inspectorId}
-            onClick={() => {
-              setPanel('preview');
-              setInspectorOpen(true);
-            }}
+            onClick={openPreview}
           >
             <Play className="size-4" /> Chạy thử
           </button>
           {!inspectorOpen && (
             <button
+              ref={inspectorToggle}
               type="button"
               className={iconButton}
               title="Mở bảng cấu hình"
               aria-label="Mở bảng cấu hình"
               aria-controls={inspectorId}
+              aria-expanded={false}
               onClick={() => openNode(selectedId)}
             >
               <PanelRight className="size-4" />
@@ -446,7 +650,13 @@ export function AiOrchestraPanel({
 
       <div
         ref={workspace}
-        className="flex flex-col bg-[#f6f7fb] lg:h-[calc(100dvh-225px)] lg:min-h-[510px] lg:flex-row"
+        className={`relative flex min-h-0 flex-1 bg-[#f6f7fb] ${inspectorOpen ? 'lg:pr-[24rem]' : ''}`}
+        onKeyDown={(event) => {
+          if (!inspectorOpen || event.defaultPrevented || event.key !== 'Escape') return;
+          if (event.target instanceof Element && event.target.closest('[popover]')) return;
+          event.preventDefault();
+          closeInspector();
+        }}
       >
         <AiOrchestraCanvas
           key={layoutVersion}
@@ -454,16 +664,64 @@ export function AiOrchestraPanel({
           selectedId={selectedId}
           focusRequest={focusRequest}
           runPath={runPath}
-          onSelect={openNode}
+          onSelect={(id, reason) => {
+            if (reason === 'click') {
+              openNode(id);
+            } else {
+              selectNode(id);
+            }
+          }}
           placement={editable ? placement : null}
           onPlace={(position) => {
-            if (placement) addScenario(placement.type, { position, label: placement.label });
+            if (placement) {
+              addScenario(placement.type, {
+                position,
+                label: placement.label,
+                fromInput: placement.fromInput,
+              });
+            }
           }}
           onCancelPlacement={() => setPlacement(null)}
+          renderNodeMenu={renderNodeMenu}
+          onConnectionChange={editable ? updateConnection : undefined}
+          renderConnectionAdd={
+            editable
+              ? (position, fromInput, close) => (
+                  <AiOrchestraAddNode
+                    autoOpen
+                    onClose={close}
+                    variant="edge"
+                    className="invisible size-0"
+                    onLocateClassifier={() => {
+                      if (fromInput && disconnected?.input) updateConnection(routerId, true);
+                      locateClassifier();
+                    }}
+                    onPick={(option) => {
+                      if (position)
+                        addScenario(option.type, { position, label: option.label, fromInput });
+                      else startPlacement(option, fromInput);
+                    }}
+                  />
+                )
+              : undefined
+          }
+          renderEdgeAdd={
+            editable
+              ? (label) => (
+                  <AiOrchestraAddNode
+                    variant="edge"
+                    label={label}
+                    onLocateClassifier={locateClassifier}
+                    onPick={startPlacement}
+                    className="grid size-6 place-items-center rounded-full border border-indigo-200 bg-white text-indigo-600 shadow-xs hover:border-indigo-500 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-expanded:border-indigo-500 aria-expanded:bg-indigo-50"
+                  />
+                )
+              : undefined
+          }
           addControl={
             editable && (
               <AiOrchestraAddNode
-                toolbar
+                variant="toolbar"
                 onLocateClassifier={locateClassifier}
                 onPick={startPlacement}
                 className="grid size-8 place-items-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-expanded:bg-indigo-50 aria-expanded:text-indigo-700"
@@ -482,7 +740,9 @@ export function AiOrchestraPanel({
         <aside
           id={inspectorId}
           aria-label={panel === 'settings' ? 'Cấu hình Orchestra' : 'Chạy thử Orchestra'}
-          className={`min-w-0 flex-col border-t border-slate-200 bg-white lg:my-2 lg:mr-2 lg:w-[340px] lg:shrink-0 lg:overflow-hidden lg:rounded-xl lg:border lg:shadow-sm xl:w-[370px] ${inspectorOpen ? 'flex' : 'hidden'}`}
+          className={`absolute inset-y-2 right-2 z-30 w-[min(23rem,calc(100%_-_1rem))] min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl motion-safe:duration-200 ${inspectorOpen ? 'visible translate-x-0 opacity-100 motion-safe:transition-[opacity,translate]' : 'invisible pointer-events-none translate-x-3 opacity-0 motion-safe:transition-[opacity,translate,visibility]'} flex`}
+          inert={!inspectorOpen}
+          aria-hidden={!inspectorOpen}
         >
           <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2">
             {(panel === 'preview' || selectedId !== routerId) && (
@@ -513,7 +773,9 @@ export function AiOrchestraPanel({
                 </span>
               )}
               <h3
-                className="truncate text-sm font-semibold text-slate-900"
+                ref={inspectorHeading}
+                tabIndex={-1}
+                className="truncate text-sm font-semibold text-slate-900 outline-none"
                 title={panel === 'settings' ? selectedNode.title : undefined}
               >
                 {panel === 'settings' ? selectedNode.title : 'Chạy thử điều phối'}
@@ -522,9 +784,9 @@ export function AiOrchestraPanel({
             <button
               type="button"
               className={iconButton}
-              aria-label="Thu gọn bảng điều phối"
-              title="Thu gọn bảng điều phối"
-              onClick={() => setInspectorOpen(false)}
+              aria-label="Đóng bảng cấu hình"
+              title="Đóng bảng cấu hình"
+              onClick={closeInspector}
             >
               <X className="size-4" />
             </button>
@@ -532,13 +794,14 @@ export function AiOrchestraPanel({
           <div ref={inspectorBody} className="min-h-0 flex-1 overflow-y-auto p-4">
             <OrchestraPreview
               hidden={panel !== 'preview'}
-              scenarios={scenarios}
+              scenarios={reachableScenarios}
               run={run}
               onRun={setRun}
               onOpen={(id) => openNode(scenarioNodeId(id), true)}
               onLocate={(id) => {
                 requestFocus({ id: id ? scenarioNodeId(id) : routerId });
                 if (window.matchMedia('(max-width: 1023px)').matches) {
+                  setInspectorOpen(false);
                   workspace.current?.scrollIntoView({ block: 'start' });
                 }
               }}
@@ -557,11 +820,7 @@ export function AiOrchestraPanel({
                     )
                   }
                   onDuplicate={() => addScenario(scenario.actionType, { source: scenario })}
-                  onDelete={() => {
-                    if (!window.confirm(`Xóa kịch bản “${scenario.name}” khỏi bản nháp?`)) return;
-                    updateScenarios(scenarios.filter((item) => item.id !== scenario.id));
-                    selectNode(routerId);
-                  }}
+                  onDelete={() => deleteScenario(scenario)}
                 />
               ) : (
                 <div className="space-y-4">
@@ -621,6 +880,14 @@ export function AiOrchestraPanel({
           </div>
         </aside>
       </div>
+
+      {canManage && metadataOpen && (
+        <AiOrchestraWorkflowMetadataDialog
+          workflow={settingsQuery.data.workflow}
+          onClose={() => setMetadataOpen(false)}
+          onSaved={() => setToast({ message: 'Đã cập nhật thông tin workflow.', type: 'success' })}
+        />
+      )}
 
       <OrchestraNavigator
         dialogRef={navigatorDialog}
@@ -923,6 +1190,7 @@ function ScenarioEditor({
         <label className={fieldLabel}>
           Hành động
           <select
+            data-orchestra-action
             className={input}
             value={scenario.actionType}
             onChange={(event) => onChange({ actionType: event.target.value as ScenarioActionType })}
@@ -1055,7 +1323,7 @@ function OrchestraPreview({
             <h4 className="font-semibold text-slate-900">Đường đi của tin nhắn</h4>
             <ol className="space-y-2">
               <li className="flex items-center gap-2 text-slate-700">
-                <MessageSquare className="size-3.5 text-slate-500" /> Tin nhắn đến
+                <UserRoundPen className="size-3.5 text-slate-500" /> {entryTitle}
               </li>
               <li className="flex items-center gap-2 text-slate-700">
                 <GitBranch className="size-3.5 text-indigo-600" /> Điều phối kịch bản

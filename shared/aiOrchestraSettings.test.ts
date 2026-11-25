@@ -63,6 +63,39 @@ describe('aiOrchestraSettings', () => {
     expect(matchScenario({ incomingText: 'Báo giá' }, [])).toBeNull();
   });
 
+  it('round-trips detached connections and discards deleted scenarios', () => {
+    const settings = resolveOrchestraSettings({
+      disconnected: { input: true, scenarioIds: ['greeting', 'greeting', 'deleted'] },
+    });
+
+    expect(settings.disconnected).toEqual({ input: true, scenarioIds: ['greeting'] });
+    expect(resolveOrchestraSettings(JSON.parse(JSON.stringify(settings))).disconnected).toEqual(
+      settings.disconnected,
+    );
+    expect(
+      resolveOrchestraSettings({ disconnected: { input: false, scenarioIds: ['deleted'] } })
+        .disconnected,
+    ).toBeUndefined();
+  });
+
+  it('preserves a scenario connected directly to User Input', () => {
+    const settings = resolveOrchestraSettings({
+      scenarios: [{ ...defaultScenarios[0], fromInput: true }, defaultScenarios[1]],
+    });
+
+    expect(settings.scenarios.map(({ fromInput }) => fromInput)).toEqual([true, undefined]);
+    expect(resolveOrchestraSettings(settings).scenarios).toEqual(settings.scenarios);
+  });
+
+  it('round-trips a scenario wired to both User Input and the router', () => {
+    const settings = resolveOrchestraSettings({
+      scenarios: [{ ...defaultScenarios[0], fromInput: true, fromRouter: true }],
+    });
+
+    expect(settings.scenarios[0]).toMatchObject({ fromInput: true, fromRouter: true });
+    expect(resolveOrchestraSettings(JSON.parse(JSON.stringify(settings)))).toEqual(settings);
+  });
+
   it('tries active draft rules before the fallback, regardless of fallback priority', () => {
     const fallback = { ...defaultScenarios[3], priority: 0 };
     const custom = {

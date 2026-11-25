@@ -15,6 +15,8 @@ export interface ScenarioFlow {
   promptOverride?: string;
   escalateMessage?: string;
   priority: number;
+  fromInput?: true;
+  fromRouter?: true;
 }
 
 export interface AutoLearningSettings {
@@ -35,6 +37,40 @@ export interface OrchestraSettings {
   autoLearning: AutoLearningSettings;
   scenarios: ScenarioFlow[];
   canvasPositions?: Record<string, CanvasNodePosition>;
+  disconnected?: { input: boolean; scenarioIds: string[] };
+}
+
+export const defaultOrchestraWorkflowId = 'default';
+export const orchestraWorkflowKinds = ['workflow', 'chatflow'] as const;
+export const orchestraWorkflowIcons = ['bot', 'workflow', 'message', 'globe', 'sparkles'] as const;
+
+export type OrchestraWorkflowKind = (typeof orchestraWorkflowKinds)[number];
+export type OrchestraWorkflowIcon = (typeof orchestraWorkflowIcons)[number];
+
+export function defaultIconForWorkflowKind(kind: OrchestraWorkflowKind): OrchestraWorkflowIcon {
+  return kind === 'workflow' ? 'workflow' : 'message';
+}
+
+export interface OrchestraWorkflowMetadata {
+  name: string;
+  description: string;
+  tags?: string[];
+  icon?: OrchestraWorkflowIcon;
+}
+
+export interface OrchestraWorkflowSummary extends OrchestraWorkflowMetadata {
+  id: string;
+  kind: OrchestraWorkflowKind;
+  tags: string[];
+  icon: OrchestraWorkflowIcon;
+  createdBy: string | null;
+  createdAt: string | null;
+  updatedAt: string;
+}
+
+export interface OrchestraWorkflowDetails {
+  workflow: OrchestraWorkflowSummary;
+  orchestraSettings: OrchestraSettings;
 }
 
 function escapeRegExp(str: string): string {
@@ -269,13 +305,27 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
           promptOverride,
           escalateMessage,
           priority,
+          ...(item.fromInput === true ? { fromInput: true } : {}),
+          ...(item.fromInput === true && item.fromRouter === true ? { fromRouter: true } : {}),
         };
       });
   }
 
+  const rawDisconnected = raw.disconnected;
+  const inputDisconnected = rawDisconnected?.input === true;
+  const disconnectedIds = new Set(
+    Array.isArray(rawDisconnected?.scenarioIds) ? rawDisconnected.scenarioIds : [],
+  );
+  const disconnectedScenarioIds = scenarios
+    .filter(({ id }) => disconnectedIds.has(id))
+    .map(({ id }) => id);
+
   return {
     autoLearning,
     scenarios,
+    ...(inputDisconnected || disconnectedScenarioIds.length
+      ? { disconnected: { input: inputDisconnected, scenarioIds: disconnectedScenarioIds } }
+      : {}),
     canvasPositions:
       raw.canvasPositions && typeof raw.canvasPositions === 'object'
         ? Object.fromEntries(
