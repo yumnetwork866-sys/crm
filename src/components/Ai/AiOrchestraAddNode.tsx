@@ -3,7 +3,7 @@ import { CirclePlus, Plus, Search } from 'lucide-react';
 import { orchestraNodeSections } from './orchestraNodeCatalog';
 import type { AddableOrchestraNode, OrchestraNodeOption } from './orchestraNodeCatalog';
 
-export function normalizeNodeSearch(value: string) {
+function normalizeNodeSearch(value: string) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('đ', 'd').trim();
 }
 

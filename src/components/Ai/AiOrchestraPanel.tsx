@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { Ref } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -14,7 +13,6 @@ import {
   PanelRight,
   Play,
   RotateCcw,
-  Search,
   Sparkles,
   Trash2,
   UserRound,
@@ -48,7 +46,7 @@ import {
   orchestraRouterHeight,
 } from './AiOrchestraCanvas';
 import type { OrchestraEdgeInsertion, OrchestraNode } from './AiOrchestraCanvas';
-import { AiOrchestraAddNode, normalizeNodeSearch } from './AiOrchestraAddNode';
+import { AiOrchestraAddNode } from './AiOrchestraAddNode';
 import { AiOrchestraNodeMenu } from './AiOrchestraNodeMenu';
 import type { NodeAction } from './AiOrchestraNodeMenu';
 import { OrchestraWorkflowIconBadge } from './OrchestraWorkflowAppearance';
@@ -176,7 +174,6 @@ export function AiOrchestraPanel({
   const [placement, setPlacement] = useState<
     (AddableOrchestraNode & { fromInput?: boolean }) | null
   >(null);
-  const navigatorDialog = useRef<HTMLDialogElement>(null);
   const classifierHelp = useRef<HTMLDialogElement>(null);
   const classifierHelpTitle = useId();
   const workspace = useRef<HTMLDivElement>(null);
@@ -210,11 +207,19 @@ export function AiOrchestraPanel({
   const save = useMutation({
     mutationFn: (settings: OrchestraSettings) =>
       api.put<OrchestraWorkflowDetails>(endpoint, settings),
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, submitted) => {
+      const orchestraSettings = resolveOrchestraSettings(saved.orchestraSettings);
+      if (orchestraSettings.classifierRemoved !== submitted.classifierRemoved) {
+        setToast({
+          message: 'Máy chủ chưa lưu trạng thái của node phân loại. Bản nháp vẫn còn để lưu lại.',
+          type: 'error',
+        });
+        return;
+      }
       await queryClient.cancelQueries({ queryKey: settingsKey, exact: true });
       queryClient.setQueryData(settingsKey, {
         ...saved,
-        orchestraSettings: resolveOrchestraSettings(saved.orchestraSettings),
+        orchestraSettings,
       });
       void queryClient.invalidateQueries({ queryKey: orchestraWorkflowsKey, exact: true });
       setDraft(null);
@@ -710,14 +715,6 @@ export function AiOrchestraPanel({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            className={button}
-            aria-haspopup="dialog"
-            onClick={() => navigatorDialog.current?.showModal()}
-          >
-            <Search className="size-4" /> Tìm node
-          </button>
-          <button
-            type="button"
             className={`${button} text-indigo-700 aria-pressed:border-indigo-200 aria-pressed:bg-indigo-50`}
             aria-pressed={inspectorOpen && panel === 'preview'}
             aria-controls={inspectorId}
@@ -1048,17 +1045,6 @@ export function AiOrchestraPanel({
           </div>
         </aside>
       </div>
-
-      <OrchestraNavigator
-        dialogRef={navigatorDialog}
-        nodes={nodes}
-        scenarios={scenarios}
-        selectedId={selectedId}
-        onChoose={(id) => {
-          navigatorDialog.current?.close();
-          openNode(id, true);
-        }}
-      />
 
       <dialog
         ref={classifierHelp}
@@ -1604,118 +1590,5 @@ function OrchestraPreview({
         )}
       </div>
     </div>
-  );
-}
-
-function OrchestraNavigator({
-  dialogRef,
-  nodes,
-  scenarios,
-  selectedId,
-  onChoose,
-}: {
-  dialogRef: Ref<HTMLDialogElement>;
-  nodes: OrchestraNode[];
-  scenarios: ScenarioFlow[];
-  selectedId: string;
-  onChoose: (id: string) => void;
-}) {
-  const [query, setQuery] = useState('');
-  const titleId = useId();
-  const terms = normalizeNodeSearch(query).split(/\s+/);
-  const scenariosByNodeId = new Map(
-    scenarios.map((scenario) => [scenarioNodeId(scenario.id), scenario]),
-  );
-  const results = nodes.filter((node) => {
-    const scenario = scenariosByNodeId.get(node.id);
-    const text = normalizeNodeSearch(
-      [
-        node.title,
-        node.detail,
-        node.trigger,
-        scenario?.description,
-        ...(scenario?.triggers ?? []),
-      ].join(' '),
-    );
-    return terms.every((term) => text.includes(term));
-  });
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onClose={() => setQuery('')}
-      className="m-auto w-[min(30rem,calc(100%_-_2rem))] rounded-xl border border-slate-200 bg-white p-0 shadow-xl backdrop:bg-slate-900/35"
-    >
-      <form
-        method="dialog"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (results[0]) onChoose(results[0].id);
-        }}
-        className="flex items-center gap-2 border-b border-slate-200 p-2.5"
-      >
-        <h3 id={titleId} className="sr-only">
-          Tìm node trên sơ đồ
-        </h3>
-        <Search className="ml-2 size-4 shrink-0 text-slate-500" />
-        <input
-          autoFocus
-          type="search"
-          aria-label="Tìm theo tên node, mô tả hoặc từ khóa"
-          placeholder="Tìm theo tên hoặc từ khóa…"
-          className="min-w-0 flex-1 rounded-md px-2 py-2 text-sm text-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <button
-          type="button"
-          className={iconButton}
-          aria-label="Đóng tìm node"
-          onClick={(event) => event.currentTarget.closest('dialog')?.close()}
-        >
-          <X className="size-4" />
-        </button>
-      </form>
-      <div className="max-h-[50dvh] overflow-y-auto p-2">
-        {!results.length && (
-          <p role="status" className="px-3 py-6 text-center text-sm text-slate-500">
-            Không tìm thấy node phù hợp.
-          </p>
-        )}
-        <ul className="space-y-1">
-          {results.map((node) => (
-            <li key={node.id}>
-              <button
-                type="button"
-                aria-current={selectedId === node.id ? 'true' : undefined}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-current:bg-indigo-50"
-                onClick={() => onChoose(node.id)}
-              >
-                <span
-                  className={`grid size-8 shrink-0 place-items-center rounded-lg ${node.iconClass}`}
-                >
-                  <node.icon
-                    aria-hidden="true"
-                    data-colored="true"
-                    className="size-4 stroke-white!"
-                  />
-                </span>
-                <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="truncate text-sm font-medium text-slate-900" title={node.title}>
-                    {node.title}
-                  </span>
-                  <span className="truncate text-xs text-slate-600">
-                    {node.disabled ? 'Đã tắt · ' : ''}
-                    {node.detail}
-                  </span>
-                </span>
-                <ArrowUpRight className="size-3.5 shrink-0 text-slate-400" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </dialog>
   );
 }
