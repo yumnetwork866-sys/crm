@@ -1,10 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Ellipsis } from 'lucide-react';
 
-interface NodeAction {
+export interface NodeAction {
   label: string;
-  onSelect: () => void;
+  onSelect?: () => void;
   danger?: boolean;
+  unavailable?: string;
+  shortcut?: 'Delete';
 }
 
 export function AiOrchestraNodeMenu({
@@ -48,10 +50,35 @@ export function AiOrchestraNodeMenu({
     };
   }, [open, scale]);
 
+  function chooseAction(action: NodeAction) {
+    if (action.unavailable || !action.onSelect) return;
+    popup.current?.hidePopover();
+    action.onSelect();
+  }
+
   return (
     <div
       className="absolute -top-2 right-0.5 origin-top-right"
       style={{ scale: 1 / scale }}
+      onKeyDown={(event) => {
+        if (
+          !open ||
+          event.defaultPrevented ||
+          event.key !== 'Delete' ||
+          event.repeat ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        )
+          return;
+        const action = actions.find(
+          ({ shortcut, unavailable }) => shortcut === 'Delete' && !unavailable,
+        );
+        if (!action) return;
+        event.preventDefault();
+        chooseAction(action);
+      }}
       onPointerDown={(event) => {
         if (
           event.button !== 1 ||
@@ -90,13 +117,21 @@ export function AiOrchestraNodeMenu({
                 <button
                   key={action.label}
                   type="button"
-                  onClick={() => {
-                    popup.current?.hidePopover();
-                    action.onSelect();
-                  }}
-                  className={`block w-full rounded-md px-2.5 py-1.5 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-600 ${action.danger ? 'text-rose-700 hover:bg-rose-50' : 'text-slate-700 hover:bg-slate-100'}`}
+                  aria-disabled={!!action.unavailable}
+                  aria-keyshortcuts={action.shortcut}
+                  title={action.unavailable}
+                  onClick={() => chooseAction(action)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm focus-visible:outline-2 focus-visible:outline-indigo-600 ${action.unavailable ? 'cursor-not-allowed text-slate-400' : action.danger ? 'text-rose-700 hover:bg-rose-50' : 'text-slate-700 hover:bg-slate-100'}`}
                 >
                   {action.label}
+                  {action.shortcut && (
+                    <kbd
+                      aria-hidden="true"
+                      className="rounded bg-slate-100 px-1 text-xs text-slate-600"
+                    >
+                      {action.shortcut}
+                    </kbd>
+                  )}
                 </button>
               ))}
             </div>

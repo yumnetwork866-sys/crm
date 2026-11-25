@@ -33,11 +33,53 @@ export interface CanvasNodePosition {
   y: number;
 }
 
+export const orchestraEntryNodeId = 'node_start';
+export const orchestraRouterNodeId = 'node_classifier';
+export function orchestraScenarioNodeId(id: string) {
+  return `scenario:${id}`;
+}
+
+export interface OrchestraEdgeSteps {
+  sourceId: string;
+  targetId: string;
+  stepIds: string[];
+}
+
 export interface OrchestraSettings {
   autoLearning: AutoLearningSettings;
   scenarios: ScenarioFlow[];
   canvasPositions?: Record<string, CanvasNodePosition>;
   disconnected?: { input: boolean; scenarioIds: string[] };
+  edgeSteps?: OrchestraEdgeSteps[];
+  classifierRemoved?: true;
+}
+
+export function resolveOrchestraEdgeSteps(input: unknown, scenarios: ScenarioFlow[]) {
+  if (!Array.isArray(input)) return [];
+  const nodeIds = new Set(scenarios.map(({ id }) => orchestraScenarioNodeId(id)));
+  const usedSteps = new Set<string>();
+  const routes = new Map<string, OrchestraEdgeSteps>();
+  for (const value of input) {
+    if (!value || typeof value !== 'object' || !Array.isArray(value.stepIds)) continue;
+    const { sourceId, targetId } = value;
+    if (sourceId !== orchestraEntryNodeId && sourceId !== orchestraRouterNodeId) continue;
+    if (
+      !(sourceId === orchestraEntryNodeId && targetId === orchestraRouterNodeId) &&
+      !nodeIds.has(targetId)
+    )
+      continue;
+    const key = `${sourceId}:${targetId}`;
+    if (routes.has(key)) continue;
+    const stepIds = value.stepIds.filter((id: unknown): id is string => {
+      if (typeof id !== 'string') return false;
+      const nodeId = orchestraScenarioNodeId(id);
+      if (!nodeIds.has(nodeId) || usedSteps.has(nodeId) || nodeId === targetId) return false;
+      usedSteps.add(nodeId);
+      return true;
+    });
+    if (stepIds.length) routes.set(key, { sourceId, targetId, stepIds });
+  }
+  return [...routes.values()].filter(({ targetId }) => !usedSteps.has(targetId));
 }
 
 export const defaultOrchestraWorkflowId = 'default';
@@ -123,6 +165,48 @@ export function matchScenario(
   }
 
   return activeScenarios.find((scenario) => scenario.triggerType === 'fallback') ?? null;
+}
+
+export function previewOrchestraRoute(
+  input: Parameters<typeof matchScenario>[0],
+  settings: OrchestraSettings,
+  scope: 'workflow' | 'classifier' = 'workflow',
+) {
+  const { scenarios, edgeSteps = [], disconnected, classifierRemoved } = settings;
+  const classifierConnected = !classifierRemoved && !disconnected?.input;
+  const byId = new Map(scenarios.map((scenario) => [scenario.id, scenario]));
+  const stepIds = new Set(edgeSteps.flatMap((edge) => edge.stepIds));
+  const disconnectedIds = new Set(disconnected?.scenarioIds);
+  const matched = matchScenario(
+    input,
+    scenarios.filter(
+      ({ id, fromInput, fromRouter }) =>
+        !stepIds.has(id) &&
+        !disconnectedIds.has(id) &&
+        (scope === 'classifier'
+          ? !classifierRemoved && (!fromInput || fromRouter)
+          : fromInput || classifierConnected),
+    ),
+  );
+  const steps: ScenarioFlow[] = [];
+  if (scope === 'classifier' && !classifierRemoved) {
+    return { matched, path: [orchestraRouterNodeId], steps };
+  }
+  const path = [orchestraEntryNodeId];
+  function follow(targetId: string) {
+    const sourceId = path[path.length - 1];
+    const edge = edgeSteps.find((edge) => edge.sourceId === sourceId && edge.targetId === targetId);
+    for (const id of edge?.stepIds ?? []) {
+      const step = byId.get(id);
+      if (!step) continue;
+      path.push(orchestraScenarioNodeId(id));
+      steps.push(step);
+    }
+    path.push(targetId);
+  }
+  if (classifierConnected && !matched?.fromInput) follow(orchestraRouterNodeId);
+  if (matched) follow(orchestraScenarioNodeId(matched.id));
+  return { matched, path, steps };
 }
 
 export const defaultAutoLearningSettings: AutoLearningSettings = {
@@ -319,10 +403,13 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
   const disconnectedScenarioIds = scenarios
     .filter(({ id }) => disconnectedIds.has(id))
     .map(({ id }) => id);
+  const edgeSteps = resolveOrchestraEdgeSteps(raw.edgeSteps, scenarios);
 
   return {
     autoLearning,
     scenarios,
+    ...(raw.classifierRemoved === true ? { classifierRemoved: true } : {}),
+    ...(edgeSteps.length ? { edgeSteps } : {}),
     ...(inputDisconnected || disconnectedScenarioIds.length
       ? { disconnected: { input: inputDisconnected, scenarioIds: disconnectedScenarioIds } }
       : {}),

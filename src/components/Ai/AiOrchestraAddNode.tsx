@@ -14,6 +14,7 @@ export function AiOrchestraAddNode({
   label = 'Thêm node',
   className,
   autoOpen = false,
+  classifierPresent = true,
   onClose,
 }: {
   onPick: (option: AddableOrchestraNode) => void;
@@ -22,6 +23,7 @@ export function AiOrchestraAddNode({
   label?: string;
   className: string;
   autoOpen?: boolean;
+  classifierPresent?: boolean;
   onClose?: () => void;
 }) {
   const id = useId();
@@ -183,7 +185,11 @@ export function AiOrchestraAddNode({
                             disabled={unavailable}
                             onClick={() => choose(option)}
                             title={
-                              unavailable ? 'CRM chưa hỗ trợ loại node này.' : option.description
+                              unavailable
+                                ? 'CRM chưa hỗ trợ loại node này.'
+                                : option.existing && !classifierPresent
+                                  ? 'Thêm node phân loại câu hỏi'
+                                  : option.description
                             }
                             className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left enabled:hover:bg-slate-100 focus-visible:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed"
                           >
@@ -205,7 +211,9 @@ export function AiOrchestraAddNode({
                               </span>
                             )}
                             {option.existing && (
-                              <span className="shrink-0 text-[11px] text-indigo-700">Mở node</span>
+                              <span className="shrink-0 text-[11px] text-indigo-700">
+                                {classifierPresent ? 'Mở node' : 'Thêm node'}
+                              </span>
                             )}
                           </button>
                         </li>

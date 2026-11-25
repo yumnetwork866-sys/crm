@@ -3,6 +3,10 @@ import {
   defaultOrchestraSettings,
   defaultScenarios,
   matchScenario,
+  orchestraEntryNodeId,
+  orchestraRouterNodeId,
+  orchestraScenarioNodeId,
+  previewOrchestraRoute,
   resolveOrchestraSettings,
 } from './aiOrchestraSettings';
 
@@ -94,6 +98,100 @@ describe('aiOrchestraSettings', () => {
 
     expect(settings.scenarios[0]).toMatchObject({ fromInput: true, fromRouter: true });
     expect(resolveOrchestraSettings(JSON.parse(JSON.stringify(settings)))).toEqual(settings);
+  });
+
+  it('visits inserted steps in wire order without treating them as routing rules', () => {
+    const first = { ...defaultScenarios[0], id: 'inline-first', priority: -10 };
+    const second = { ...defaultScenarios[0], id: 'inline-second', enabled: false };
+    const sales = defaultScenarios[1];
+    const saved = resolveOrchestraSettings({
+      scenarios: [second, sales, first],
+      edgeSteps: [
+        { sourceId: orchestraEntryNodeId, targetId: orchestraRouterNodeId, stepIds: [first.id] },
+        {
+          sourceId: orchestraRouterNodeId,
+          targetId: orchestraScenarioNodeId(sales.id),
+          stepIds: [second.id],
+        },
+      ],
+    });
+    const restored = resolveOrchestraSettings(JSON.parse(JSON.stringify(saved)));
+    const run = previewOrchestraRoute({ incomingText: 'Báo giá', isFirstMessage: true }, restored);
+
+    expect(run.matched?.id).toBe(sales.id);
+    expect(run.path).toEqual([
+      orchestraEntryNodeId,
+      orchestraScenarioNodeId(first.id),
+      orchestraRouterNodeId,
+      orchestraScenarioNodeId(second.id),
+      orchestraScenarioNodeId(sales.id),
+    ]);
+    expect(run.steps.map(({ id, enabled }) => [id, enabled])).toEqual([
+      [first.id, true],
+      [second.id, false],
+    ]);
+  });
+
+  it('restores the original wire after its inserted step is removed', () => {
+    const step = { ...defaultScenarios[0], id: 'inline-step' };
+    const saved = resolveOrchestraSettings({
+      scenarios: [step],
+      edgeSteps: [
+        { sourceId: orchestraEntryNodeId, targetId: orchestraRouterNodeId, stepIds: [step.id] },
+      ],
+    });
+
+    const removed = resolveOrchestraSettings({ ...saved, scenarios: [] });
+    expect(removed.edgeSteps).toBeUndefined();
+    expect(previewOrchestraRoute({ incomingText: 'Chào' }, removed).path).toEqual([
+      orchestraEntryNodeId,
+      orchestraRouterNodeId,
+    ]);
+  });
+
+  it('runs the classifier independently and only matches its connected branches', () => {
+    const direct = { ...defaultScenarios[1], id: 'direct', fromInput: true as const, priority: 0 };
+    const detached = { ...defaultScenarios[1], id: 'detached', priority: 1 };
+    const dual = { ...defaultScenarios[1], fromInput: true as const, fromRouter: true as const };
+    const settings = resolveOrchestraSettings({
+      scenarios: [direct, detached, dual],
+      disconnected: { input: true, scenarioIds: [detached.id] },
+    });
+    const input = { incomingText: 'Cho mình xin báo giá' };
+
+    expect(previewOrchestraRoute(input, settings).matched?.id).toBe(direct.id);
+    expect(previewOrchestraRoute(input, settings, 'classifier')).toMatchObject({
+      matched: { id: dual.id },
+      path: [orchestraRouterNodeId],
+      steps: [],
+    });
+  });
+
+  it('preserves rules when the classifier is deleted and only follows direct wires', () => {
+    const sales = defaultScenarios[1];
+    const direct = { ...defaultScenarios[0], fromInput: true as const };
+    const settings = resolveOrchestraSettings({
+      scenarios: [sales, direct],
+      classifierRemoved: true,
+    });
+    const restored = resolveOrchestraSettings(JSON.parse(JSON.stringify(settings)));
+
+    expect(restored.classifierRemoved).toBe(true);
+    expect(restored.scenarios.map(({ id }) => id)).toEqual([sales.id, direct.id]);
+    expect(previewOrchestraRoute({ incomingText: 'Báo giá' }, restored)).toMatchObject({
+      matched: null,
+      path: [orchestraEntryNodeId],
+    });
+    expect(previewOrchestraRoute({ incomingText: 'Chào bạn' }, restored).path).toEqual([
+      orchestraEntryNodeId,
+      orchestraScenarioNodeId(direct.id),
+    ]);
+    expect(
+      previewOrchestraRoute(
+        { incomingText: 'Báo giá' },
+        { ...restored, classifierRemoved: undefined },
+      ).path,
+    ).toEqual([orchestraEntryNodeId, orchestraRouterNodeId, orchestraScenarioNodeId(sales.id)]);
   });
 
   it('tries active draft rules before the fallback, regardless of fallback priority', () => {

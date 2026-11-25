@@ -7,7 +7,11 @@ import type {
 } from 'react';
 import { Check, Focus, Hand, Maximize2, MousePointer2, ZoomIn, ZoomOut } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { CanvasNodePosition } from '../../../shared/aiOrchestraSettings';
+import {
+  orchestraRouterNodeId as routerId,
+  orchestraScenarioNodeId,
+} from '../../../shared/aiOrchestraSettings';
+import type { CanvasNodePosition, OrchestraEdgeSteps } from '../../../shared/aiOrchestraSettings';
 import {
   moveOrchestraNodes,
   orchestraCanvasPosition,
@@ -28,10 +32,12 @@ export interface OrchestraNode {
   disconnected?: boolean;
   fromInput?: true;
   fromRouter?: boolean;
+  inline?: boolean;
   trigger?: string;
 }
 
-const nodeWidth = 224;
+export const orchestraNodeWidth = 224;
+const nodeWidth = orchestraNodeWidth;
 export const orchestraNodeHeight = 86;
 const branchRowHeight = 28;
 const branchListTop = 49;
@@ -69,6 +75,13 @@ type ConnectionDrop =
   | { kind: 'disconnect'; targetId: string; sourceId: string }
   | { kind: 'add'; sourceId: string };
 
+export interface OrchestraEdgeInsertion {
+  sourceId: string;
+  targetId: string;
+  index: number;
+  center: CanvasNodePosition;
+}
+
 function connectionPath(from: CanvasNodePosition, to: CanvasNodePosition) {
   const bend = Math.max(35, Math.abs(to.x - from.x) * 0.5);
   return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x - bend} ${to.y}, ${to.x} ${to.y}`;
@@ -84,6 +97,7 @@ export function AiOrchestraCanvas({
   selectedId,
   focusRequest,
   runPath,
+  edgeSteps = [],
   onSelect,
   onMove,
   addControl,
@@ -99,10 +113,11 @@ export function AiOrchestraCanvas({
   selectedId: string;
   focusRequest: { id: string } | null;
   runPath: string[];
+  edgeSteps?: OrchestraEdgeSteps[];
   onSelect: (id: string, reason: 'click' | 'drag' | 'box') => void;
   onMove?: (positions: Record<string, CanvasNodePosition>) => void;
   addControl?: ReactNode;
-  renderEdgeAdd?: (label: string) => ReactNode;
+  renderEdgeAdd?: (label: string, insertion: OrchestraEdgeInsertion) => ReactNode;
   onConnectionChange?: (targetId: string, connected: boolean, fromInput?: boolean) => void;
   renderConnectionAdd?: (
     position: CanvasNodePosition | undefined,
@@ -165,10 +180,12 @@ export function AiOrchestraCanvas({
     () => nodes.map((node) => (drag?.[node.id] ? { ...node, position: drag[node.id] } : node)),
     [drag, nodes],
   );
-  const [entry, router, ...branches] = visibleNodes;
+  const [entry, ...otherNodes] = visibleNodes;
+  const router = otherNodes.find(({ id }) => id === routerId);
+  const branches = otherNodes.filter((node) => node.id !== routerId && !node.inline);
   const routedBranches = branches.filter((node) => node.fromRouter);
   const routerHeight = orchestraRouterHeight(routedBranches.length);
-  const nodeHeight = (id: string) => (id === router.id ? routerHeight : orchestraNodeHeight);
+  const nodeHeight = (id: string) => (id === routerId ? routerHeight : orchestraNodeHeight);
   const bounds = nodes.reduce(
     (box, { id, position }) => ({
       left: Math.min(box.left, position.x - margin),
@@ -230,7 +247,7 @@ export function AiOrchestraCanvas({
     if (!node) return;
     lastFocus.current = focusRequest;
     setSelection(null);
-    const height = node.id === router.id ? routerHeight : orchestraNodeHeight;
+    const height = node.id === routerId ? routerHeight : orchestraNodeHeight;
     const scale = Math.max(
       view.scale,
       Math.min(0.95, fitWidth / (nodeWidth + 24), fitHeight / (height + 24)),
@@ -240,17 +257,7 @@ export function AiOrchestraCanvas({
       x: leftControls + fitWidth / 2 - (node.position.x + nodeWidth / 2) * scale,
       y: fitHeight / 2 - (node.position.y + height / 2) * scale,
     });
-  }, [
-    focusRequest,
-    nodes,
-    size.width,
-    size.height,
-    router.id,
-    routerHeight,
-    fitWidth,
-    fitHeight,
-    view.scale,
-  ]);
+  }, [focusRequest, nodes, size.width, size.height, routerHeight, fitWidth, fitHeight, view.scale]);
 
   const placementPoint = pointer ?? {
     x: Math.max(leftControls, leftControls + (fitWidth - nodeWidth * view.scale) / 2),
@@ -376,7 +383,7 @@ export function AiOrchestraCanvas({
       const targetId = port.side === 'to' ? port.id : id;
       if (
         (port.side === 'from' || !port.connected) &&
-        (targetId !== router.id || sourceId === entry.id) &&
+        (targetId !== routerId || sourceId === entry.id) &&
         !edges.some((edge) => edge.sourceId === sourceId && edge.id === targetId && edge.connected)
       ) {
         return { kind: 'connect', targetId, sourceId };
@@ -527,14 +534,25 @@ export function AiOrchestraCanvas({
     return branchListTop + (index + 0.5) * branchRowHeight;
   }
 
-  function makeEdge(from: OrchestraNode, to: OrchestraNode, portY = nodeHeight(from.id) / 2) {
-    const source = { x: from.position.x + nodeWidth, y: from.position.y + portY };
+  function makeEdge(
+    from: OrchestraNode,
+    to: OrchestraNode,
+    portY = nodeHeight(from.id) / 2,
+    endpoints?: { from?: CanvasNodePosition; to?: CanvasNodePosition },
+  ) {
+    const source = endpoints?.from ?? {
+      x: from.position.x + nodeWidth,
+      y: from.position.y + portY,
+    };
     const split =
-      to.fromInput && to.fromRouter
+      router && to.fromInput && to.fromRouter
         ? Math.min(15, 9 / view.scale) * (from.id === entry.id ? -1 : 1)
         : 0;
-    const target = { x: to.position.x, y: to.position.y + nodeHeight(to.id) / 2 + split };
-    const active = runPath.includes(from.id) && runPath.includes(to.id);
+    const target = endpoints?.to ?? {
+      x: to.position.x,
+      y: to.position.y + nodeHeight(to.id) / 2 + split,
+    };
+    const active = runPath.indexOf(to.id) > 0 && runPath[runPath.indexOf(to.id) - 1] === from.id;
     const selected = (selectedIds?.has(to.id) ?? to.id === selectedId) && !to.disabled;
     // The two Bezier control points are symmetrical around the endpoints' midpoint.
     return {
@@ -554,9 +572,11 @@ export function AiOrchestraCanvas({
     };
   }
 
+  const routedEdges = router
+    ? routedBranches.map((node, index) => makeEdge(router, node, branchPort(index)))
+    : [];
   const edges = [
-    makeEdge(entry, router),
-    ...routedBranches.map((node, index) => makeEdge(router, node, branchPort(index))),
+    ...(router ? [makeEdge(entry, router), ...routedEdges] : []),
     ...branches.filter((node) => node.fromInput).map((node) => makeEdge(entry, node)),
   ];
   const ports: ConnectionPort[] = edges.map((edge) => ({
@@ -574,38 +594,86 @@ export function AiOrchestraCanvas({
     side: 'from',
     name: entry.title,
     connected:
-      !router.disconnected || branches.some((node) => node.fromInput && !node.disconnected),
-    position: edges[0].from,
+      (router && !router.disconnected) ||
+      branches.some((node) => node.fromInput && !node.disconnected),
+    position: { x: entry.position.x + nodeWidth, y: entry.position.y + orchestraNodeHeight / 2 },
   });
-  routedBranches.forEach((node, index) => {
-    const edge = edges[index + 1];
-    ports.push({
-      key: `${node.id}:from`,
-      id: router.id,
-      side: 'from',
-      name: router.title,
-      connected: edge.connected,
-      position: edge.from,
-    });
-  });
-  if (!routedBranches.length) {
-    ports.push({
-      key: router.id,
-      id: router.id,
-      side: 'from',
-      name: router.title,
-      connected: false,
-      position: { x: router.position.x + nodeWidth, y: router.position.y + routerHeight / 2 },
-    });
+  if (router) {
+    for (const edge of routedEdges) {
+      ports.push({
+        key: `${edge.id}:from`,
+        id: router.id,
+        side: 'from',
+        name: router.title,
+        connected: edge.connected,
+        position: edge.from,
+      });
+    }
+    if (!routedEdges.length) {
+      ports.push({
+        key: router.id,
+        id: router.id,
+        side: 'from',
+        name: router.title,
+        connected: false,
+        position: { x: router.position.x + nodeWidth, y: router.position.y + routerHeight / 2 },
+      });
+    }
+  } else {
+    for (const node of routedBranches.filter((node) => !node.fromInput)) {
+      ports.push({
+        key: `unconnected:${node.id}`,
+        id: node.id,
+        sourceId: entry.id,
+        side: 'to',
+        name: node.title,
+        connected: false,
+        position: { x: node.position.x, y: node.position.y + orchestraNodeHeight / 2 },
+      });
+    }
   }
 
   const showPorts = !placement && !drag && !panning && !box;
   const showNodeControls = showPorts && !connection;
+  const nodeById = new Map(visibleNodes.map((node) => [node.id, node]));
+  const stepsByEdge = new Map(
+    edgeSteps.map((edge) => [`${edge.sourceId}:${edge.targetId}`, edge.stepIds]),
+  );
+  const segments = edges.flatMap((edge) => {
+    if (!edge.connected) return [];
+    const source = nodeById.get(edge.sourceId);
+    const target = nodeById.get(edge.id);
+    if (!source || !target) return [];
+    const intermediate = (stepsByEdge.get(edge.key) ?? []).flatMap((id) => {
+      const node = nodeById.get(orchestraScenarioNodeId(id));
+      return node ? [node] : [];
+    });
+    const chain = [source, ...intermediate, target];
+    return chain.slice(1).map((to, index) => {
+      const segment = intermediate.length
+        ? makeEdge(chain[index], to, undefined, {
+            from: index === 0 ? edge.from : undefined,
+            to: to === target ? edge.to : undefined,
+          })
+        : edge;
+      return {
+        ...segment,
+        logicalKey: edge.key,
+        insertion: {
+          sourceId: edge.sourceId,
+          targetId: edge.id,
+          index,
+          center: {
+            x: (segment.from.x + segment.to.x) / 2,
+            y: (segment.from.y + segment.to.y) / 2,
+          },
+        },
+      };
+    });
+  });
   const edgeAddAnchors =
     renderEdgeAdd && showNodeControls
-      ? edges.filter(
-          ({ connected, x, y }) => connected && x > 0 && x < size.width && y > 0 && y < size.height,
-        )
+      ? segments.filter(({ x, y }) => x > 0 && x < size.width && y > 0 && y < size.height)
       : [];
   const movingInput =
     connection?.port.side === 'to' && connection.port.connected
@@ -619,6 +687,10 @@ export function AiOrchestraCanvas({
       aria-label="Sơ đồ điều phối"
       onKeyDown={(event) => {
         const active = gesture.current;
+        if (event.key === 'Delete' && active) {
+          event.preventDefault();
+          return;
+        }
         if (event.key !== 'Escape' || (!placement && !selection && active?.kind !== 'connection'))
           return;
         if (event.target instanceof Element && event.target.closest('[popover]')) return;
@@ -659,8 +731,8 @@ export function AiOrchestraCanvas({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
         >
-          {edges
-            .filter((edge) => edge.connected && edge !== movingInput)
+          {segments
+            .filter((edge) => edge.logicalKey !== movingInput?.key)
             .map((edge) => (
               <path
                 key={edge.key}
@@ -771,7 +843,7 @@ export function AiOrchestraCanvas({
                 ) : (
                   <>
                     <span
-                      className={`flex w-full items-center gap-2 ${node.id === router.id && routedBranches.length ? 'absolute inset-x-0 top-2.5 px-2.5' : ''}`}
+                      className={`flex w-full items-center gap-2 ${node.id === routerId && routedBranches.length ? 'absolute inset-x-0 top-2.5 px-2.5' : ''}`}
                     >
                       <span
                         className={`grid size-7 shrink-0 place-items-center rounded-md ${node.iconClass}`}
@@ -792,7 +864,7 @@ export function AiOrchestraCanvas({
                         />
                       )}
                     </span>
-                    {node.id === router.id && routedBranches.length ? (
+                    {node.id === routerId && routedBranches.length ? (
                       <span className="absolute inset-x-2.5 grid" style={{ top: branchListTop }}>
                         {routedBranches.map((branch) => {
                           const highlighted = runPath.includes(branch.id);
@@ -899,7 +971,7 @@ export function AiOrchestraCanvas({
               }
             }}
           >
-            {renderEdgeAdd(anchor.label)}
+            {renderEdgeAdd(anchor.label, anchor.insertion)}
           </div>
         ))}
 
