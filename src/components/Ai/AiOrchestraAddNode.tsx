@@ -1,9 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { CirclePlus, Search } from 'lucide-react';
-import type { ScenarioActionType } from '../../../shared/aiOrchestraSettings';
-
 import { orchestraNodeSections } from './orchestraNodeCatalog';
-import type { OrchestraNodeOption } from './orchestraNodeCatalog';
+import type { AddableOrchestraNode, OrchestraNodeOption } from './orchestraNodeCatalog';
 
 export function normalizeNodeSearch(value: string) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('đ', 'd').trim();
@@ -15,7 +13,7 @@ export function AiOrchestraAddNode({
   toolbar = false,
   className,
 }: {
-  onPick: (type: ScenarioActionType) => void;
+  onPick: (option: AddableOrchestraNode) => void;
   onLocateClassifier: () => void;
   toolbar?: boolean;
   className: string;
@@ -81,7 +79,7 @@ export function AiOrchestraAddNode({
   function choose(option: OrchestraNodeOption) {
     if (!option.type && !option.existing) return;
     popup.current?.hidePopover();
-    if (option.type) onPick(option.type);
+    if (option.type) onPick({ ...option, type: option.type });
     else onLocateClassifier();
   }
 
@@ -173,7 +171,7 @@ export function AiOrchestraAddNode({
                             <Icon
                               aria-hidden="true"
                               data-colored="true"
-                              className="size-3.5 text-white"
+                              className="size-3.5 stroke-white!"
                             />
                           </span>
                           <span className="min-w-0 flex-1 truncate text-sm text-slate-700">

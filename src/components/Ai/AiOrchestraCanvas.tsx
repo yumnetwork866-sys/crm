@@ -1,14 +1,21 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   PointerEvent as ReactPointerEvent,
   MouseEvent as ReactMouseEvent,
+  KeyboardEvent as ReactKeyboardEvent,
   ReactNode,
 } from 'react';
 import { Check, Focus, Hand, Maximize2, MousePointer2, ZoomIn, ZoomOut } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { CanvasNodePosition } from '../../../shared/aiOrchestraSettings';
-import { zoomOrchestraViewport } from './orchestraViewport';
-import type { OrchestraViewport } from './orchestraViewport';
+import {
+  moveOrchestraNodes,
+  orchestraCanvasPosition,
+  orchestraNodeIntersectsSelection,
+  orchestraSelectionBox,
+  zoomOrchestraViewport,
+} from './orchestraViewport';
+import type { OrchestraSelectionBox, OrchestraViewport } from './orchestraViewport';
 
 export interface OrchestraNode {
   id: string;
@@ -33,13 +40,17 @@ export function orchestraRouterHeight(branchCount: number) {
   return Math.max(orchestraNodeHeight, branchListTop + branchCount * branchRowHeight + 8);
 }
 
-interface Gesture {
+type Gesture = {
   pointerId: number;
   start: CanvasNodePosition;
-  origin: CanvasNodePosition;
   view: OrchestraViewport;
-  nodeId?: string;
-}
+} & (
+  | { kind: 'pan' }
+  | { kind: 'box'; anchor: CanvasNodePosition }
+  | { kind: 'nodes'; targetId: string; origins: Record<string, CanvasNodePosition> }
+);
+
+const dragThreshold = 4;
 
 const viewportButton =
   'flex size-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-35 aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700';
@@ -52,22 +63,33 @@ export function AiOrchestraCanvas({
   onSelect,
   onMove,
   addControl,
+  placement,
+  onPlace,
+  onCancelPlacement,
 }: {
   nodes: OrchestraNode[];
   selectedId: string;
   focusRequest: { id: string } | null;
   runPath: string[];
   onSelect: (id: string) => void;
-  onMove?: (id: string, position: CanvasNodePosition) => void;
+  onMove?: (positions: Record<string, CanvasNodePosition>) => void;
   addControl?: ReactNode;
+  placement: { label: string; icon: LucideIcon; style: string } | null;
+  onPlace: (position: CanvasNodePosition) => void;
+  onCancelPlacement: () => void;
 }) {
   const container = useRef<HTMLElement>(null);
+  const placementControl = useRef<HTMLButtonElement>(null);
+  const placementHintId = useId();
+  const [pointer, setPointer] = useState<CanvasNodePosition | null>(null);
   const lastFocus = useRef<typeof focusRequest>(null);
   const gesture = useRef<Gesture | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [viewport, setViewport] = useState<OrchestraViewport | null>(null);
   const [handMode, setHandMode] = useState(false);
-  const [drag, setDrag] = useState<{ id: string; position: CanvasNodePosition } | null>(null);
+  const [drag, setDrag] = useState<Record<string, CanvasNodePosition> | null>(null);
+  const [box, setBox] = useState<OrchestraSelectionBox | null>(null);
+  const [selection, setSelection] = useState<{ primaryId: string; ids: Set<string> } | null>(null);
   const [panning, setPanning] = useState(false);
 
   useLayoutEffect(() => {
@@ -86,8 +108,14 @@ export function AiOrchestraCanvas({
     return () => observer.disconnect();
   }, []);
 
+  useLayoutEffect(() => {
+    setPointer(null);
+    if (!placement) return;
+    placementControl.current?.focus({ preventScroll: true });
+  }, [placement]);
+
   const visibleNodes = useMemo(
-    () => nodes.map((node) => (node.id === drag?.id ? { ...node, position: drag.position } : node)),
+    () => nodes.map((node) => (drag?.[node.id] ? { ...node, position: drag[node.id] } : node)),
     [drag, nodes],
   );
   const [entry, router, ...branches] = visibleNodes;
@@ -117,29 +145,35 @@ export function AiOrchestraCanvas({
     if (!element) return;
     const initialView = { x: fitX, y: fitY, scale: fitScale };
 
-    const zoomOnWheel = (event: WheelEvent) => {
+    const handleWheel = (event: WheelEvent) => {
       if (event.target instanceof Element && event.target.closest('[popover]')) return;
       // Trackpads and mouse wheels may report pixels, lines, or pages.
       const mode = event.deltaMode;
-      if (event.deltaY === 0) return;
+      if (!event.deltaX && !event.deltaY) return;
       event.preventDefault();
       if (gesture.current) return;
 
-      const units = mode === 1 ? 16 : mode === 2 ? element.clientHeight : 1;
-      const delta = Math.max(-160, Math.min(160, event.deltaY * units));
-      const factor = Math.exp(-delta * 0.0025);
+      const dx = event.deltaX * (mode === 1 ? 16 : mode === 2 ? element.clientWidth : 1);
+      const dy = event.deltaY * (mode === 1 ? 16 : mode === 2 ? element.clientHeight : 1);
+      const zoom = event.ctrlKey || event.metaKey || handMode;
       const rect = element.getBoundingClientRect();
       const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
       setViewport((current) => {
         const base = current ?? initialView;
+        if (!zoom) {
+          const horizontal = event.shiftKey && dx === 0;
+          return { ...base, x: base.x - (horizontal ? dy : dx), y: base.y - (horizontal ? 0 : dy) };
+        }
+        if (!dy) return current;
+        const factor = Math.exp(-Math.max(-160, Math.min(160, dy)) * 0.0025);
         const zoomed = zoomOrchestraViewport(base, anchor, factor, minScale);
         return zoomed === base ? current : zoomed;
       });
     };
 
-    element.addEventListener('wheel', zoomOnWheel, { passive: false });
-    return () => element.removeEventListener('wheel', zoomOnWheel);
-  }, [fitScale, fitX, fitY, minScale]);
+    element.addEventListener('wheel', handleWheel, { passive: false });
+    return () => element.removeEventListener('wheel', handleWheel);
+  }, [fitScale, fitX, fitY, minScale, handMode]);
 
   const view = viewport ?? fitView;
   useLayoutEffect(() => {
@@ -147,6 +181,7 @@ export function AiOrchestraCanvas({
     const node = nodes.find(({ id }) => id === focusRequest.id);
     if (!node) return;
     lastFocus.current = focusRequest;
+    setSelection(null);
     const height = node.id === router.id ? routerHeight : orchestraNodeHeight;
     const scale = Math.max(
       view.scale,
@@ -168,6 +203,33 @@ export function AiOrchestraCanvas({
     fitHeight,
     view.scale,
   ]);
+
+  const placementPoint = pointer ?? {
+    x: Math.max(leftControls, leftControls + (fitWidth - nodeWidth * view.scale) / 2),
+    y: Math.max(0, (fitHeight - orchestraNodeHeight * view.scale) / 2),
+  };
+
+  function pointInCanvas(event: { clientX: number; clientY: number }) {
+    const rect = container.current?.getBoundingClientRect();
+    return rect ? { x: event.clientX - rect.left, y: event.clientY - rect.top } : placementPoint;
+  }
+
+  function movePlacementWithKey(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    const step = event.shiftKey ? 40 : 10;
+    const movement = {
+      ArrowLeft: { x: -step, y: 0 },
+      ArrowRight: { x: step, y: 0 },
+      ArrowUp: { x: 0, y: -step },
+      ArrowDown: { x: 0, y: step },
+    };
+    const delta = movement[event.key as keyof typeof movement];
+    if (!delta) return;
+    event.preventDefault();
+    setPointer({
+      x: Math.max(0, Math.min(size.width - 1, placementPoint.x + delta.x)),
+      y: Math.max(0, Math.min(size.height - 1, placementPoint.y + delta.y)),
+    });
+  }
 
   function centerAt(point: CanvasNodePosition, scale: number) {
     setViewport({
@@ -195,44 +257,79 @@ export function AiOrchestraCanvas({
     );
   }
 
+  function nodesInBox(rect: OrchestraSelectionBox, boxView: OrchestraViewport) {
+    return new Set(
+      nodes
+        .filter(({ id, position }) =>
+          orchestraNodeIntersectsSelection(
+            boxView,
+            { ...position, width: nodeWidth, height: nodeHeight(id) },
+            rect,
+          ),
+        )
+        .map(({ id }) => id),
+    );
+  }
+
+  const selectedIds = box
+    ? nodesInBox(box, view)
+    : selection?.primaryId === selectedId
+      ? selection.ids
+      : null;
+
+  function selectSingle(id: string) {
+    setSelection(null);
+    onSelect(id);
+  }
+
   function startGesture(event: ReactPointerEvent, node?: OrchestraNode) {
-    if (gesture.current || (event.button !== 0 && event.button !== 1)) return;
-    if (event.button === 0 && node && !handMode) {
-      event.stopPropagation();
-      onSelect(node.id);
-      if (!onMove) return;
-      (event.currentTarget as HTMLElement).focus({ preventScroll: true });
-    }
-    const moveNode = event.button === 0 && node && !handMode;
-    gesture.current = {
+    if (!event.isPrimary || gesture.current || (event.button !== 0 && event.button !== 1)) return;
+    const base = {
       pointerId: event.pointerId,
       start: { x: event.clientX, y: event.clientY },
-      origin: moveNode ? node.position : view,
       view,
-      nodeId: moveNode ? node.id : undefined,
     };
+    event.stopPropagation();
+
+    if (event.button === 1 || handMode || (!node && event.pointerType === 'touch')) {
+      gesture.current = { ...base, kind: 'pan' };
+      setPanning(true);
+    } else if (node) {
+      if (!onMove) {
+        selectSingle(node.id);
+        return;
+      }
+      const keepGroup = selectedIds && selectedIds.has(node.id) && selectedIds.size > 1;
+      if (!keepGroup) selectSingle(node.id);
+      const group = keepGroup ? nodes.filter(({ id }) => selectedIds.has(id)) : [node];
+      gesture.current = {
+        ...base,
+        kind: 'nodes',
+        targetId: node.id,
+        origins: Object.fromEntries(group.map(({ id, position }) => [id, position])),
+      };
+      (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+    } else {
+      gesture.current = { ...base, kind: 'box', anchor: pointInCanvas(event) };
+      container.current?.focus({ preventScroll: true });
+    }
+
     container.current?.setPointerCapture(event.pointerId);
     event.preventDefault();
-    if (!moveNode) setPanning(true);
   }
 
   function moveGesture(event: ReactPointerEvent) {
     const active = gesture.current;
     if (!active || active.pointerId !== event.pointerId) return;
-    const dx = event.clientX - active.start.x;
-    const dy = event.clientY - active.start.y;
+    const delta = { x: event.clientX - active.start.x, y: event.clientY - active.start.y };
+    const moved = Math.hypot(delta.x, delta.y) >= dragThreshold;
 
-    if (active.nodeId) {
-      if (!drag && Math.hypot(dx, dy) < 4) return;
-      setDrag({
-        id: active.nodeId,
-        position: {
-          x: active.origin.x + dx / active.view.scale,
-          y: active.origin.y + dy / active.view.scale,
-        },
-      });
+    if (active.kind === 'pan') {
+      setViewport({ ...active.view, x: active.view.x + delta.x, y: active.view.y + delta.y });
+    } else if (active.kind === 'box') {
+      setBox(moved ? orchestraSelectionBox(active.anchor, pointInCanvas(event)) : null);
     } else {
-      setViewport({ ...active.view, x: active.origin.x + dx, y: active.origin.y + dy });
+      setDrag(moved ? moveOrchestraNodes(active.origins, delta, active.view.scale) : null);
     }
   }
 
@@ -240,19 +337,30 @@ export function AiOrchestraCanvas({
     const active = gesture.current;
     if (!active || active.pointerId !== event.pointerId) return;
     gesture.current = null;
-    if (event.type === 'pointerup' && active.nodeId) {
-      const dx = event.clientX - active.start.x;
-      const dy = event.clientY - active.start.y;
-      if (Math.hypot(dx, dy) >= 4) {
-        setViewport(active.view);
-        onMove?.(active.nodeId, {
-          x: Math.round(active.origin.x + dx / active.view.scale),
-          y: Math.round(active.origin.y + dy / active.view.scale),
-        });
-      }
-    }
+    setBox(null);
     setDrag(null);
     setPanning(false);
+    if (event.type !== 'pointerup') return;
+
+    const delta = { x: event.clientX - active.start.x, y: event.clientY - active.start.y };
+    const moved = Math.hypot(delta.x, delta.y) >= dragThreshold;
+    if (active.kind === 'box') {
+      const ids = moved
+        ? nodesInBox(orchestraSelectionBox(active.anchor, pointInCanvas(event)), active.view)
+        : new Set<string>();
+      const primaryId = ids.has(selectedId)
+        ? selectedId
+        : (ids.values().next().value ?? selectedId);
+      setSelection({ primaryId, ids });
+      if (ids.size) onSelect(primaryId);
+    } else if (active.kind === 'nodes') {
+      if (!moved) {
+        if (Object.keys(active.origins).length > 1) selectSingle(active.targetId);
+        return;
+      }
+      setViewport(active.view);
+      onMove?.(moveOrchestraNodes(active.origins, delta, active.view.scale));
+    }
   }
 
   function navigateMap(event: ReactMouseEvent<HTMLButtonElement>) {
@@ -281,7 +389,7 @@ export function AiOrchestraCanvas({
     const endY = to.position.y + nodeHeight(to.id) / 2;
     const bend = Math.max(35, Math.abs(endX - startX) * 0.5);
     const active = runPath.includes(from.id) && runPath.includes(to.id);
-    const selected = to.id === selectedId && !to.disabled;
+    const selected = (selectedIds?.has(to.id) ?? to.id === selectedId) && !to.disabled;
     return (
       <path
         key={to.id}
@@ -297,13 +405,27 @@ export function AiOrchestraCanvas({
   return (
     <section
       ref={container}
+      tabIndex={-1}
       aria-label="Sơ đồ điều phối"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || (!placement && !selection)) return;
+        if (event.target instanceof Element && event.target.closest('[popover]')) return;
+        event.preventDefault();
+        if (placement) onCancelPlacement();
+        else setSelection(null);
+      }}
+      onMouseDown={(event) => {
+        if (event.button === 1) event.preventDefault();
+      }}
+      onAuxClick={(event) => {
+        if (event.button === 1) event.preventDefault();
+      }}
       onPointerDown={(event) => startGesture(event)}
       onPointerMove={moveGesture}
       onPointerUp={endGesture}
       onPointerCancel={endGesture}
       onLostPointerCapture={endGesture}
-      className={`relative min-h-[340px] min-w-0 flex-1 touch-none overflow-clip bg-[#f6f7fb] select-none lg:min-h-0 ${panning ? 'cursor-grabbing' : 'cursor-grab'}`}
+      className={`relative min-h-[340px] min-w-0 flex-1 touch-none overflow-clip bg-[#f6f7fb] select-none lg:min-h-0 ${panning ? 'cursor-grabbing' : handMode ? 'cursor-grab' : 'cursor-crosshair'}`}
       style={{
         backgroundImage: 'radial-gradient(circle, #c5cad7 1px, transparent 1.15px)',
         backgroundSize: `${Math.max(9, 16 * view.scale)}px ${Math.max(9, 16 * view.scale)}px`,
@@ -323,7 +445,7 @@ export function AiOrchestraCanvas({
         </svg>
         {visibleNodes.map((node) => {
           const Icon = node.icon;
-          const selected = node.id === selectedId;
+          const selected = selectedIds?.has(node.id) ?? node.id === selectedId;
           const active = runPath.includes(node.id);
           return (
             <button
@@ -333,9 +455,11 @@ export function AiOrchestraCanvas({
               aria-label={node.title}
               aria-pressed={selected}
               onPointerDown={(event) => startGesture(event, node)}
-              onClick={() => onSelect(node.id)}
+              onClick={(event) => {
+                if (event.detail === 0) selectSingle(node.id);
+              }}
               onFocus={(event) => {
-                if (!event.currentTarget.matches(':focus-visible')) return;
+                if (gesture.current || !event.currentTarget.matches(':focus-visible')) return;
                 centerAt(
                   {
                     x: node.position.x + nodeWidth / 2,
@@ -358,7 +482,7 @@ export function AiOrchestraCanvas({
                 <span
                   className={`grid size-7 shrink-0 place-items-center rounded-md ${node.iconClass}`}
                 >
-                  <Icon className="size-4" />
+                  <Icon aria-hidden="true" data-colored="true" className="size-4 stroke-white!" />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">
                   {node.title}
@@ -404,6 +528,82 @@ export function AiOrchestraCanvas({
         })}
       </div>
 
+      {box && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute z-10 border border-indigo-500 bg-indigo-500/12"
+          style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
+        />
+      )}
+
+      {placement && (
+        <>
+          <button
+            ref={placementControl}
+            type="button"
+            aria-label={`Đặt node ${placement.label}`}
+            aria-describedby={placementHintId}
+            onPointerDown={(event) => {
+              if (event.button === 1) startGesture(event);
+              else event.stopPropagation();
+            }}
+            onPointerMove={(event) => setPointer(pointInCanvas(event))}
+            onKeyDown={movePlacementWithKey}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              onCancelPlacement();
+            }}
+            onClick={(event) => {
+              const point = event.detail ? pointInCanvas(event) : placementPoint;
+              setViewport(view);
+              onPlace(orchestraCanvasPosition(view, point));
+            }}
+            className="absolute inset-0 z-15 cursor-crosshair text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-indigo-500"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 flex origin-top-left items-center gap-2 rounded-xl border border-dashed border-indigo-500 bg-white/95 p-3 shadow-md"
+              style={{
+                width: nodeWidth,
+                height: orchestraNodeHeight,
+                transform: `translate(${placementPoint.x}px, ${placementPoint.y}px) scale(${view.scale})`,
+              }}
+            >
+              <span
+                className={`grid size-7 shrink-0 place-items-center rounded-md ${placement.style}`}
+              >
+                <placement.icon
+                  aria-hidden="true"
+                  data-colored="true"
+                  className="size-4 stroke-white!"
+                />
+              </span>
+              <span className="min-w-0 truncate text-sm font-semibold text-slate-900">
+                {placement.label}
+              </span>
+            </span>
+          </button>
+          <div
+            onPointerDown={(event) => event.stopPropagation()}
+            className="absolute top-2 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-indigo-200 bg-white px-2 py-1 shadow-sm"
+          >
+            <span id={placementHintId} role="status" className="text-xs text-slate-700">
+              Chọn vị trí trên sơ đồ để đặt node.
+              <span className="sr-only">
+                Dùng các phím mũi tên để di chuyển, Enter để đặt hoặc Escape để hủy.
+              </span>
+            </span>
+            <button
+              type="button"
+              className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-600"
+              onClick={onCancelPlacement}
+            >
+              Hủy
+            </button>
+          </div>
+        </>
+      )}
+
       <div
         onPointerDown={(event) => event.stopPropagation()}
         className="absolute top-1/2 left-2 z-20 -translate-y-1/2 sm:left-3"
@@ -420,7 +620,7 @@ export function AiOrchestraCanvas({
             onClick={() => setHandMode(false)}
             aria-pressed={!handMode}
             className={viewportButton}
-            title="Chọn node"
+            title="Chọn node · Kéo chuột trái trên nền để quét chọn"
             aria-label="Chọn node"
           >
             <MousePointer2 className="size-4" />
@@ -430,7 +630,7 @@ export function AiOrchestraCanvas({
             onClick={() => setHandMode(true)}
             aria-pressed={handMode}
             className={viewportButton}
-            title="Di chuyển sơ đồ"
+            title="Di chuyển sơ đồ · Giữ chuột giữa ở mọi chế độ"
             aria-label="Di chuyển sơ đồ"
           >
             <Hand className="size-4" />
@@ -462,7 +662,7 @@ export function AiOrchestraCanvas({
                 width={nodeWidth}
                 height={nodeHeight(id)}
                 rx="8"
-                fill={id === selectedId ? '#4f46e5' : '#cbd5e1'}
+                fill={(selectedIds?.has(id) ?? id === selectedId) ? '#4f46e5' : '#cbd5e1'}
               />
             ))}
             <rect
@@ -492,7 +692,10 @@ export function AiOrchestraCanvas({
           >
             <ZoomOut className="size-4" />
           </button>
-          <span className="min-w-9 text-center text-xs tabular-nums text-slate-600">
+          <span
+            title="Ctrl + cuộn để thu phóng"
+            className="min-w-9 text-center text-xs tabular-nums text-slate-600"
+          >
             {Math.round(view.scale * 100)}%
           </span>
           <button

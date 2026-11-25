@@ -34,6 +34,8 @@ import { ActionToast } from '../Common/ActionToast';
 import { AiOrchestraCanvas, orchestraNodeHeight, orchestraRouterHeight } from './AiOrchestraCanvas';
 import type { OrchestraNode } from './AiOrchestraCanvas';
 import { AiOrchestraAddNode, normalizeNodeSearch } from './AiOrchestraAddNode';
+import { orchestraNodeSections } from './orchestraNodeCatalog';
+import type { AddableOrchestraNode } from './orchestraNodeCatalog';
 
 interface AutoLearnedItem {
   id: string;
@@ -47,6 +49,8 @@ const settingsKey = ['ai', 'orchestra'] as const;
 const insightsKey = [...settingsKey, 'insights'] as const;
 const entryId = 'node_start';
 const routerId = 'node_classifier';
+const nodeOptions = orchestraNodeSections.flatMap(({ options }) => options);
+const classifierOption = nodeOptions.find(({ existing }) => existing === 'classifier');
 
 const triggerLabels: Record<ScenarioTriggerType, string> = {
   keyword: 'Từ khóa',
@@ -82,7 +86,7 @@ const actionDetails = {
     field: 'escalateMessage',
     fieldLabel: 'Tin nhắn chuyển giao',
     icon: UserRound,
-    style: 'bg-amber-50 text-amber-700',
+    style: 'bg-amber-700',
   },
   rag_knowledge: {
     label: 'Tra cứu kho kiến thức',
@@ -140,6 +144,7 @@ export function AiOrchestraPanel({
   const [panel, setPanel] = useState<'settings' | 'preview'>('settings');
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [focusRequest, requestFocus] = useState<{ id: string } | null>(null);
+  const [placement, setPlacement] = useState<AddableOrchestraNode | null>(null);
   const navigatorDialog = useRef<HTMLDialogElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const inspectorBody = useRef<HTMLDivElement>(null);
@@ -243,15 +248,15 @@ export function AiOrchestraPanel({
       title: 'Tin nhắn đến',
       detail: 'Nội dung khách hàng gửi',
       icon: MessageSquare,
-      iconClass: 'bg-sky-50 text-sky-700',
+      iconClass: 'bg-sky-700',
       position: canvasPositions[entryId] ?? { x: 0, y: middle },
     },
     {
       id: routerId,
       title: 'Điều phối kịch bản',
       detail: `${scenarios.filter((item) => item.enabled).length} kịch bản đang bật`,
-      icon: GitBranch,
-      iconClass: 'bg-blue-50 text-blue-700',
+      icon: classifierOption?.icon ?? GitBranch,
+      iconClass: classifierOption?.style ?? 'bg-emerald-600 text-white',
       position: canvasPositions[routerId] ?? {
         x: 277,
         y: middle + (orchestraNodeHeight - orchestraRouterHeight(ordered.length)) / 2,
@@ -261,12 +266,13 @@ export function AiOrchestraPanel({
       const id = scenarioNodeId(item.id);
       const legacyId = legacyPositions[item.id] ?? `llm_${item.id}`;
       const action = actionDetails[item.actionType];
+      const appearance = nodeOptions.find(({ type }) => type === item.actionType) ?? action;
       return {
         id,
         title: item.name || 'Kịch bản chưa đặt tên',
         detail: action.label,
-        icon: action.icon,
-        iconClass: action.style,
+        icon: appearance.icon,
+        iconClass: appearance.style,
         position: canvasPositions[id] ??
           canvasPositions[legacyId] ?? { x: 554, y: 30 + index * 106 },
         disabled: !item.enabled,
@@ -277,8 +283,8 @@ export function AiOrchestraPanel({
 
   const selectedNode = nodes.find(({ id }) => id === selectedId) ?? nodes[1];
 
-  function updateScenarios(next: ScenarioFlow[]) {
-    setDraft({ ...current, autoLearning, scenarios: next, canvasPositions });
+  function updateScenarios(next: ScenarioFlow[], nextPositions = canvasPositions) {
+    setDraft({ ...current, autoLearning, scenarios: next, canvasPositions: nextPositions });
     setRun(null);
   }
 
@@ -289,10 +295,32 @@ export function AiOrchestraPanel({
     if (locate) requestFocus({ id });
   }
 
-  function addScenario(actionType: ScenarioActionType, source?: ScenarioFlow) {
+  function startPlacement(option: AddableOrchestraNode) {
+    setPlacement(option);
+    if (window.matchMedia('(max-width: 1023px)').matches) {
+      workspace.current?.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  function locateClassifier() {
+    setPlacement(null);
+    openNode(routerId, true);
+  }
+
+  function addScenario(
+    actionType: ScenarioActionType,
+    {
+      source,
+      position,
+      label,
+    }: { source?: ScenarioFlow; position?: CanvasNodePosition; label?: string } = {},
+  ) {
+    if (!editable) return;
     const id = `custom_${globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)}`;
     const priority = scenarios.reduce((max, item) => Math.max(max, item.priority), 0) + 1;
-    const baseName = source ? `${source.name} (bản sao)` : actionDetails[actionType].label;
+    const baseName = source
+      ? `${source.name} (bản sao)`
+      : (label ?? actionDetails[actionType].label);
     const names = new Set(scenarios.map((scenario) => scenario.name));
     let name: string = baseName;
     for (let suffix = 2; names.has(name); suffix++) name = `${baseName} ${suffix}`;
@@ -308,8 +336,11 @@ export function AiOrchestraPanel({
           triggers: [],
           actionType,
         };
-    updateScenarios([...scenarios, next]);
-    openNode(scenarioNodeId(id), true);
+    const nodeId = scenarioNodeId(id);
+    const nextPositions = position ? { ...canvasPositions, [nodeId]: position } : canvasPositions;
+    updateScenarios([...scenarios, next], nextPositions);
+    setPlacement(null);
+    openNode(nodeId, !position);
   }
 
   function updateLearning(patch: Partial<AutoLearningSettings>) {
@@ -389,6 +420,7 @@ export function AiOrchestraPanel({
                   onClick={() => {
                     setDraft(null);
                     setRun(null);
+                    setPlacement(null);
                     requestFocus(null);
                     resetViewport((version) => version + 1);
                   }}
@@ -400,7 +432,10 @@ export function AiOrchestraPanel({
                 type="button"
                 className={primary}
                 disabled={!draft || !editable}
-                onClick={() => save.mutate(current)}
+                onClick={() => {
+                  setPlacement(null);
+                  save.mutate(current);
+                }}
               >
                 <Check className="size-4" /> {save.isPending ? 'Đang lưu…' : 'Lưu thay đổi'}
               </button>
@@ -420,20 +455,25 @@ export function AiOrchestraPanel({
           focusRequest={focusRequest}
           runPath={runPath}
           onSelect={openNode}
+          placement={editable ? placement : null}
+          onPlace={(position) => {
+            if (placement) addScenario(placement.type, { position, label: placement.label });
+          }}
+          onCancelPlacement={() => setPlacement(null)}
           addControl={
             editable && (
               <AiOrchestraAddNode
                 toolbar
-                onLocateClassifier={() => openNode(routerId, true)}
-                onPick={addScenario}
+                onLocateClassifier={locateClassifier}
+                onPick={startPlacement}
                 className="grid size-8 place-items-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-expanded:bg-indigo-50 aria-expanded:text-indigo-700"
               />
             )
           }
           onMove={
             editable
-              ? (id, position: CanvasNodePosition) => {
-                  setDraft({ ...current, canvasPositions: { ...canvasPositions, [id]: position } });
+              ? (positions) => {
+                  setDraft({ ...current, canvasPositions: { ...canvasPositions, ...positions } });
                 }
               : undefined
           }
@@ -465,7 +505,11 @@ export function AiOrchestraPanel({
                 <span
                   className={`grid size-8 shrink-0 place-items-center rounded-lg ${selectedNode.iconClass}`}
                 >
-                  <selectedNode.icon className="size-4" />
+                  <selectedNode.icon
+                    aria-hidden="true"
+                    data-colored="true"
+                    className="size-4 stroke-white!"
+                  />
                 </span>
               )}
               <h3
@@ -512,7 +556,7 @@ export function AiOrchestraPanel({
                       ),
                     )
                   }
-                  onDuplicate={() => addScenario(scenario.actionType, scenario)}
+                  onDuplicate={() => addScenario(scenario.actionType, { source: scenario })}
                   onDelete={() => {
                     if (!window.confirm(`Xóa kịch bản “${scenario.name}” khỏi bản nháp?`)) return;
                     updateScenarios(scenarios.filter((item) => item.id !== scenario.id));
@@ -552,8 +596,8 @@ export function AiOrchestraPanel({
                   {editable && selectedId === routerId && (
                     <div className="flex flex-wrap gap-2">
                       <AiOrchestraAddNode
-                        onLocateClassifier={() => openNode(routerId, true)}
-                        onPick={addScenario}
+                        onLocateClassifier={locateClassifier}
+                        onPick={startPlacement}
                         className={primary}
                       />
                       {!!Object.keys(canvasPositions).length && (
@@ -562,6 +606,7 @@ export function AiOrchestraPanel({
                           className={button}
                           onClick={() => {
                             setDraft({ ...current, canvasPositions: {} });
+                            setPlacement(null);
                             requestFocus(null);
                             resetViewport((version) => version + 1);
                           }}
@@ -1141,7 +1186,11 @@ function OrchestraNavigator({
                 <span
                   className={`grid size-8 shrink-0 place-items-center rounded-lg ${node.iconClass}`}
                 >
-                  <node.icon className="size-4" />
+                  <node.icon
+                    aria-hidden="true"
+                    data-colored="true"
+                    className="size-4 stroke-white!"
+                  />
                 </span>
                 <span className="grid min-w-0 flex-1 gap-0.5">
                   <span className="truncate text-sm font-medium text-slate-900" title={node.title}>

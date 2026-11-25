@@ -26,6 +26,8 @@ export interface OrchestraNodeOption {
   existing?: 'classifier';
 }
 
+export type AddableOrchestraNode = OrchestraNodeOption & { type: ScenarioActionType };
+
 interface OrchestraNodeSection {
   label: string;
   options: OrchestraNodeOption[];
