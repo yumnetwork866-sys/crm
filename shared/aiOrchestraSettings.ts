@@ -3,6 +3,11 @@ export type ScenarioTriggerType = 'intent' | 'keyword' | 'first_message' | 'comp
 export type ScenarioActionType =
   'reply_template' | 'prompt_override' | 'escalate_human' | 'rag_knowledge';
 
+export interface ReplyMessageItem {
+  text?: string;
+  imageUrl?: string;
+}
+
 export interface ScenarioFlow {
   id: string;
   name: string;
@@ -12,6 +17,7 @@ export interface ScenarioFlow {
   triggers: string[];
   actionType: ScenarioActionType;
   replyTemplate?: string;
+  replyMessages?: ReplyMessageItem[];
   promptOverride?: string;
   escalateMessage?: string;
   priority: number;
@@ -45,10 +51,21 @@ export interface OrchestraEdgeSteps {
   stepIds: string[];
 }
 
+export interface ClassifierConfig {
+  inputVariable?: string;
+  model?: string;
+  instruction?: string;
+  memoryEnabled?: boolean;
+  memoryWindow?: number;
+  visionEnabled?: boolean;
+}
+
 export interface OrchestraSettings {
   autoLearning: AutoLearningSettings;
   scenarios: ScenarioFlow[];
   canvasPositions?: Record<string, CanvasNodePosition>;
+  nodeTitles?: Record<string, string>;
+  classifierConfig?: ClassifierConfig;
   disconnected?: { input: boolean; scenarioIds: string[] };
   edgeSteps?: OrchestraEdgeSteps[];
   classifierRemoved?: true;
@@ -371,6 +388,17 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
           : 'prompt_override';
         const replyTemplate =
           typeof item.replyTemplate === 'string' ? item.replyTemplate : undefined;
+        const replyMessages = Array.isArray(item.replyMessages)
+          ? item.replyMessages
+              .filter((entry: unknown): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+              .map((entry): ReplyMessageItem => ({
+                ...(typeof entry.text === 'string' && entry.text.length > 0 ? { text: entry.text } : {}),
+                ...(typeof entry.imageUrl === 'string' && entry.imageUrl.trim().length > 0
+                  ? { imageUrl: entry.imageUrl.trim() }
+                  : {}),
+              }))
+              .filter((entry) => entry.text !== undefined || entry.imageUrl !== undefined)
+          : undefined;
         const promptOverride =
           typeof item.promptOverride === 'string' ? item.promptOverride : undefined;
         const escalateMessage =
@@ -386,6 +414,7 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
           triggers,
           actionType,
           replyTemplate,
+          ...(replyMessages && replyMessages.length ? { replyMessages } : {}),
           promptOverride,
           escalateMessage,
           priority,
@@ -404,12 +433,55 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
     .filter(({ id }) => disconnectedIds.has(id))
     .map(({ id }) => id);
   const edgeSteps = resolveOrchestraEdgeSteps(raw.edgeSteps, scenarios);
+  const nodeTitles =
+    raw.nodeTitles && typeof raw.nodeTitles === 'object'
+      ? Object.fromEntries(
+          Object.entries(raw.nodeTitles as Record<string, unknown>)
+            .filter(
+              ([key, title]): title is [string, string] =>
+                (key === orchestraEntryNodeId || key === orchestraRouterNodeId) &&
+                typeof title === 'string' &&
+                title.trim().length > 0,
+            )
+            .map(([key, title]) => [key, title.trim()]),
+        )
+      : undefined;
+
+  const rawClassifier = (raw as { classifierConfig?: unknown }).classifierConfig;
+  let classifierConfig: ClassifierConfig | undefined;
+  if (rawClassifier && typeof rawClassifier === 'object') {
+    const c = rawClassifier as Record<string, unknown>;
+    const next: ClassifierConfig = {};
+    if (typeof c.inputVariable === 'string' && c.inputVariable.trim()) {
+      next.inputVariable = c.inputVariable.trim();
+    }
+    if (typeof c.model === 'string' && c.model.trim()) {
+      next.model = c.model.trim();
+    }
+    if (typeof c.instruction === 'string' && c.instruction.trim()) {
+      next.instruction = c.instruction;
+    }
+    if (c.memoryEnabled === true) {
+      next.memoryEnabled = true;
+      if (typeof c.memoryWindow === 'number' && Number.isFinite(c.memoryWindow)) {
+        next.memoryWindow = Math.max(1, Math.min(200, Math.round(c.memoryWindow)));
+      }
+    }
+    if (c.visionEnabled === true) {
+      next.visionEnabled = true;
+    }
+    if (Object.keys(next).length > 0) {
+      classifierConfig = next;
+    }
+  }
 
   return {
     autoLearning,
     scenarios,
     ...(raw.classifierRemoved === true ? { classifierRemoved: true } : {}),
     ...(edgeSteps.length ? { edgeSteps } : {}),
+    ...(nodeTitles && Object.keys(nodeTitles).length ? { nodeTitles } : {}),
+    ...(classifierConfig ? { classifierConfig } : {}),
     ...(inputDisconnected || disconnectedScenarioIds.length
       ? { disconnected: { input: inputDisconnected, scenarioIds: disconnectedScenarioIds } }
       : {}),

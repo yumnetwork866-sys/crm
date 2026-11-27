@@ -798,6 +798,7 @@ export function AiOrchestraCanvas({
                 title={node.title}
                 aria-label={node.title}
                 aria-pressed={selected}
+                data-orchestra-node={node.id}
                 onPointerDown={(event) => startGesture(event, node)}
                 onClick={(event) => {
                   if (event.detail === 0 || (!onMove && !handMode)) selectSingle(node.id);
@@ -944,7 +945,7 @@ export function AiOrchestraCanvas({
 
       {connectionAdd && renderConnectionAdd && (
         <div
-          className="pointer-events-none absolute z-20"
+          className="pointer-events-none absolute z-20 [&>[popover]]:pointer-events-auto"
           style={{ left: connectionAdd.anchor.x, top: connectionAdd.anchor.y }}
           onPointerDown={(event) => event.stopPropagation()}
         >

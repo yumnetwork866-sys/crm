@@ -101,17 +101,10 @@ export function AiOrchestraWorkflowList({ canManage }: { canManage: boolean }) {
 
   return (
     <section
-      aria-labelledby="orchestra-workflows-title"
+      aria-label="Danh sách workflow"
       className="min-h-[400px] rounded-xl bg-[#f1f3f6] px-4 py-4 sm:px-5"
     >
-      <h2
-        id="orchestra-workflows-title"
-        className="text-lg font-semibold tracking-tight text-slate-900"
-      >
-        Workflow
-      </h2>
-
-      <div className="mb-4 mt-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <select
             className={control}

@@ -7,11 +7,15 @@ import {
   BookOpen,
   Brain,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   GitBranch,
+  ImagePlus,
   MessageSquare,
   PanelRight,
   Play,
+  Plus,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -30,9 +34,11 @@ import {
 import type {
   AutoLearningSettings,
   CanvasNodePosition,
+  ClassifierConfig,
   OrchestraEdgeSteps,
   OrchestraSettings,
   OrchestraWorkflowDetails,
+  ReplyMessageItem,
   ScenarioActionType,
   ScenarioFlow,
   ScenarioTriggerType,
@@ -74,6 +80,7 @@ const classifierDescription =
 const classifierStructureMessage = 'Mỗi workflow hỗ trợ một node phân loại.';
 const nodeOptions = orchestraNodeSections.flatMap(({ options }) => options);
 const classifierOption = nodeOptions.find(({ existing }) => existing === 'classifier');
+const defaultClassifierTitle = classifierOption?.label ?? 'Question Classifier';
 
 const triggerLabels: Record<ScenarioTriggerType, string> = {
   keyword: 'Từ khóa',
@@ -144,7 +151,13 @@ const input =
   'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-800 outline-none focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 disabled:bg-slate-50';
 const fieldLabel = 'grid gap-1.5 text-xs font-medium text-slate-700';
 
-type OrchestraRun = ReturnType<typeof previewOrchestraRoute>;
+type OrchestraRun = ReturnType<typeof previewOrchestraRoute> & {
+  input?: {
+    query: string;
+    isFirstMessage: boolean;
+    intent?: string;
+  };
+};
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
@@ -167,6 +180,7 @@ export function AiOrchestraPanel({
   const [activeId, selectNode] = useState(routerId);
   const [layoutVersion, resetViewport] = useState(0);
   const [panel, setPanel] = useState<'settings' | 'preview'>('settings');
+  const [inspectorTab, setInspectorTab] = useState<'settings' | 'lastRun'>('settings');
   const [previewScope, setPreviewScope] = useState<'workflow' | 'classifier'>('workflow');
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [actionFocusRequest, requestActionFocus] = useState(0);
@@ -178,13 +192,24 @@ export function AiOrchestraPanel({
   const classifierHelpTitle = useId();
   const workspace = useRef<HTMLDivElement>(null);
   const inspectorBody = useRef<HTMLDivElement>(null);
+  const inspectorDrawer = useRef<HTMLElement>(null);
   const inspectorHeading = useRef<HTMLHeadingElement>(null);
   const inspectorToggle = useRef<HTMLButtonElement>(null);
   const inspectorId = useId();
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
   const [run, setRun] = useState<OrchestraRun | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const learningDialog = useRef<HTMLDialogElement>(null);
   const learningTitle = useId();
+
+  const modelsQuery = useQuery({
+    queryKey: ['ai', 'models', 'orchestra'],
+    queryFn: async () => (await api.get<{ models?: string[] }>('/ai/models')).models ?? [],
+    staleTime: 60_000,
+    retry: false,
+  });
+  const availableModels = modelsQuery.data ?? [];
 
   const settingsQuery = useQuery({
     queryKey: settingsKey,
@@ -263,6 +288,33 @@ export function AiOrchestraPanel({
     }
   }, [actionFocusRequest]);
 
+  useEffect(() => {
+    setEditingTitle(false);
+  }, [activeId, panel, inspectorOpen]);
+
+  useEffect(() => {
+    setInspectorTab('settings');
+  }, [activeId]);
+
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    function handleOutsidePointerDown(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (inspectorDrawer.current?.contains(target)) return;
+      if (
+        target.closest(
+          `[aria-controls="${inspectorId}"], [data-orchestra-node], [data-orchestra-port], dialog, [popover]`,
+        )
+      ) {
+        return;
+      }
+      setInspectorOpen(false);
+    }
+    document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    return () => document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+  }, [inspectorOpen, inspectorId]);
+
   const current = draft ?? settingsQuery.data?.orchestraSettings;
   if (!current || !settingsQuery.data) {
     return (
@@ -315,10 +367,12 @@ export function AiOrchestraPanel({
   const defaultNodeId = classifierRemoved ? entryId : routerId;
   const selectedId = scenario || activeId === entryId ? activeId : defaultNodeId;
   const middle = 30 + Math.max(ordered.length - 1, 0) * 53;
+  const startTitle = current.nodeTitles?.[entryId] ?? entryTitle;
+  const routerTitle = current.nodeTitles?.[routerId] ?? defaultClassifierTitle;
   const nodes: OrchestraNode[] = [
     {
       id: entryId,
-      title: entryTitle,
+      title: startTitle,
       detail: 'Nội dung khách hàng gửi',
       icon: UserRoundPen,
       iconClass: 'bg-blue-600',
@@ -328,7 +382,7 @@ export function AiOrchestraPanel({
       ? [
           {
             id: routerId,
-            title: 'Điều phối kịch bản',
+            title: routerTitle,
             detail: `${ordered.filter((item) => item.enabled).length} kịch bản đang bật`,
             icon: classifierOption?.icon ?? GitBranch,
             iconClass: classifierOption?.style ?? 'bg-emerald-600 text-white',
@@ -445,6 +499,43 @@ export function AiOrchestraPanel({
     }
   }
 
+  function updateClassifierConfig(patch: Partial<ClassifierConfig>) {
+    if (!editable) return;
+    const merged: ClassifierConfig = { ...current.classifierConfig, ...patch };
+    const cleaned = resolveOrchestraSettings({ ...current, classifierConfig: merged }).classifierConfig;
+    setDraft({
+      ...current,
+      autoLearning,
+      scenarios,
+      classifierConfig: cleaned,
+    });
+  }
+
+  function commitTitle() {
+    const trimmed = titleDraft.trim();
+    setEditingTitle(false);
+    if (!editable || !trimmed || trimmed === selectedNode.title) return;
+    if (scenario) {
+      updateScenarios(
+        scenarios.map((item) => (item.id === scenario.id ? { ...item, name: trimmed } : item)),
+      );
+      return;
+    }
+    const nextTitles = { ...current.nodeTitles };
+    const defaultTitle = selectedId === entryId ? entryTitle : defaultClassifierTitle;
+    if (trimmed === defaultTitle) {
+      delete nextTitles[selectedId];
+    } else {
+      nextTitles[selectedId] = trimmed;
+    }
+    setDraft({
+      ...current,
+      autoLearning,
+      scenarios,
+      nodeTitles: Object.keys(nextTitles).length ? nextTitles : undefined,
+    });
+  }
+
   function locateClassifier(connectInput = false) {
     if (editable && (classifierRemoved || (connectInput && disconnected?.input))) {
       const nextDisconnected = connectInput
@@ -523,13 +614,13 @@ export function AiOrchestraPanel({
     let name: string = baseName;
     for (let suffix = 2; names.has(name); suffix++) name = `${baseName} ${suffix}`;
     const next: ScenarioFlow = source
-      ? { ...source, id, priority, name, enabled: false }
+      ? { ...source, id, priority, name, enabled: true }
       : {
           id,
           priority,
           name,
           description: '',
-          enabled: false,
+          enabled: true,
           triggerType: 'keyword',
           triggers: [],
           actionType,
@@ -569,6 +660,30 @@ export function AiOrchestraPanel({
     updateScenarios([...scenarios, next], nextPositions, routes);
     setPlacement(null);
     openNode(nodeId, !position);
+  }
+
+  function addClassifierClass() {
+    if (!editable) return;
+    const id = `custom_${globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)}`;
+    const priority = scenarios.reduce((max, item) => Math.max(max, item.priority), 0) + 1;
+    const names = new Set(scenarios.map((item) => item.name));
+    let index = ordered.length + 1;
+    let name = `Class ${index}`;
+    while (names.has(name)) {
+      index += 1;
+      name = `Class ${index}`;
+    }
+    const next: ScenarioFlow = {
+      id,
+      priority,
+      name,
+      description: '',
+      enabled: true,
+      triggerType: 'intent',
+      triggers: [],
+      actionType: 'prompt_override',
+    };
+    updateScenarios([...scenarios, next]);
   }
 
   function openPreview(scope: typeof previewScope = 'workflow') {
@@ -891,6 +1006,7 @@ export function AiOrchestraPanel({
         />
 
         <aside
+          ref={inspectorDrawer}
           id={inspectorId}
           aria-label={panel === 'settings' ? 'Cấu hình Orchestra' : 'Chạy thử Orchestra'}
           className={`absolute inset-y-2 right-2 z-30 w-[min(23rem,calc(100%_-_1rem))] min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl motion-safe:duration-200 ${inspectorOpen ? 'visible translate-x-0 opacity-100 motion-safe:transition-[opacity,translate]' : 'invisible pointer-events-none translate-x-3 opacity-0 motion-safe:transition-[opacity,translate,visibility]'} flex`}
@@ -925,19 +1041,72 @@ export function AiOrchestraPanel({
                   />
                 </span>
               )}
-              <h3
-                ref={inspectorHeading}
-                tabIndex={-1}
-                className="truncate text-sm font-semibold text-slate-900 outline-none"
-                title={panel === 'settings' ? selectedNode.title : undefined}
-              >
-                {panel === 'settings'
-                  ? selectedNode.title
-                  : previewScope === 'classifier'
-                    ? 'Chạy thử phân loại câu hỏi'
-                    : 'Chạy thử điều phối'}
-              </h3>
+              {panel === 'settings' && editable && editingTitle ? (
+                <input
+                  autoFocus
+                  value={titleDraft}
+                  aria-label="Tên node"
+                  onChange={(event) => setTitleDraft(event.target.value)}
+                  onBlur={commitTitle}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      commitTitle();
+                    } else if (event.key === 'Escape') {
+                      event.preventDefault();
+                      setEditingTitle(false);
+                    }
+                  }}
+                  className="min-w-0 flex-1 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-sm font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-100"
+                />
+              ) : (
+                <h3
+                  ref={inspectorHeading}
+                  tabIndex={-1}
+                  onDoubleClick={() => {
+                    if (panel !== 'settings' || !editable) return;
+                    setTitleDraft(selectedNode.title);
+                    setEditingTitle(true);
+                  }}
+                  className={`truncate text-sm font-semibold text-slate-900 outline-none ${panel === 'settings' && editable ? 'cursor-text' : ''}`}
+                  title={
+                    panel === 'settings'
+                      ? editable
+                        ? `${selectedNode.title} (nhấn đúp để đổi tên)`
+                        : selectedNode.title
+                      : undefined
+                  }
+                >
+                  {panel === 'settings'
+                    ? selectedNode.title
+                    : previewScope === 'classifier'
+                      ? 'Chạy thử phân loại câu hỏi'
+                      : 'Chạy thử điều phối'}
+                </h3>
+              )}
             </div>
+            {panel === 'settings' && editable && scenario && (
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  className={iconButton}
+                  aria-label="Nhân bản"
+                  title="Nhân bản"
+                  onClick={() => addScenario(scenario.actionType, { source: scenario })}
+                >
+                  <Copy className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  className={`${iconButton} hover:bg-rose-50 hover:text-rose-600`}
+                  aria-label="Xóa"
+                  title="Xóa"
+                  onClick={() => deleteScenario(scenario)}
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </div>
+            )}
             <button
               type="button"
               className={iconButton}
@@ -948,6 +1117,31 @@ export function AiOrchestraPanel({
               <X className="size-4" />
             </button>
           </div>
+          {panel === 'settings' && (
+            <div role="tablist" aria-label="Cấu hình node" className="flex border-b border-slate-200 px-4">
+              {(
+                [
+                  { id: 'settings', label: 'SETTINGS' },
+                  { id: 'lastRun', label: 'LAST RUN' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectorTab === item.id}
+                  onClick={() => setInspectorTab(item.id)}
+                  className={`relative mr-4 py-2.5 text-[11px] font-semibold tracking-wide transition focus-visible:outline-2 focus-visible:outline-indigo-600 ${
+                    inspectorTab === item.id
+                      ? 'text-slate-900 after:absolute after:right-0 after:bottom-0 after:left-0 after:h-0.5 after:bg-indigo-600'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div ref={inspectorBody} className="min-h-0 flex-1 overflow-y-auto p-4">
             <OrchestraPreview
               hidden={panel !== 'preview'}
@@ -971,7 +1165,14 @@ export function AiOrchestraPanel({
               }}
             />
             {panel === 'settings' &&
-              (scenario ? (
+              (inspectorTab === 'lastRun' ? (
+                <NodeLastRunView
+                  run={run}
+                  isClassifier={selectedId === routerId}
+                  onPreview={() => openPreview(selectedId === routerId ? 'classifier' : 'workflow')}
+                  onOpenScenario={(id) => openNode(scenarioNodeId(id), true)}
+                />
+              ) : scenario ? (
                 <ScenarioEditor
                   key={scenario.id}
                   scenario={scenario}
@@ -984,62 +1185,60 @@ export function AiOrchestraPanel({
                       ),
                     )
                   }
-                  onDuplicate={() => addScenario(scenario.actionType, { source: scenario })}
-                  onDelete={() => deleteScenario(scenario)}
+                />
+              ) : selectedId === routerId ? (
+                <QuestionClassifierEditor
+                  config={current.classifierConfig}
+                  availableModels={availableModels}
+                  classes={ordered}
+                  editable={editable}
+                  hasCustomPositions={Object.keys(canvasPositions).length > 0}
+                  onChangeConfig={updateClassifierConfig}
+                  onUpdateClass={(id, patch) =>
+                    updateScenarios(
+                      scenarios.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+                    )
+                  }
+                  onDeleteClass={deleteScenario}
+                  onOpenClass={(id) => openNode(scenarioNodeId(id), true)}
+                  onAddClass={addClassifierClass}
+                  onResetLayout={() => {
+                    setDraft({ ...current, canvasPositions: {} });
+                    setPlacement(null);
+                    requestFocus(null);
+                    resetViewport((version) => version + 1);
+                  }}
                 />
               ) : (
                 <div className="space-y-4">
                   <p className="text-xs leading-5 text-slate-600">
-                    {selectedId === entryId
-                      ? 'Cung cấp nội dung tin nhắn, trạng thái tin nhắn đầu tiên và nhãn ý định nếu có.'
-                      : 'Xét các kịch bản đang bật theo độ ưu tiên tăng dần. Chỉ xét nhánh dự phòng khi các điều kiện khác không khớp.'}
+                    Điểm bắt đầu của workflow. Cung cấp nội dung tin nhắn khách hàng và các biến hệ thống cho các node phía sau.
                   </p>
-                  {selectedId === routerId && (
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <span className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+                      System Variables
+                    </span>
                     <div className="space-y-1.5">
-                      {ordered.map((item, index) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => openNode(scenarioNodeId(item.id), true)}
-                          className="flex w-full items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-left text-xs hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600"
+                      {[
+                        { name: 'sys.query', type: 'String', desc: 'Nội dung tin nhắn khách hàng' },
+                        { name: 'sys.intent', type: 'String', desc: 'Nhãn ý định (nếu có)' },
+                        { name: 'sys.is_first_message', type: 'Boolean', desc: 'Tin nhắn đầu tiên' },
+                      ].map((variable) => (
+                        <div
+                          key={variable.name}
+                          className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-xs"
                         >
-                          <span className="min-w-5 tabular-nums text-slate-500">{index + 1}</span>
-                          <span className="min-w-0 flex-1 break-words font-medium text-slate-800">
-                            {item.name || 'Kịch bản chưa đặt tên'}
-                          </span>
-                          <span className="text-slate-500">
-                            {item.enabled ? triggerLabels[item.triggerType] : 'Đã tắt'}
-                          </span>
-                        </button>
+                          <div className="flex items-center justify-between gap-2">
+                            <code className="font-semibold text-slate-800">{variable.name}</code>
+                            <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
+                              {variable.type}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500">{variable.desc}</p>
+                        </div>
                       ))}
-                      {!ordered.length && (
-                        <p className="text-xs text-slate-600">Chưa có kịch bản.</p>
-                      )}
                     </div>
-                  )}
-                  {editable && selectedId === routerId && (
-                    <div className="flex flex-wrap gap-2">
-                      <AiOrchestraAddNode
-                        onLocateClassifier={locateClassifier}
-                        onPick={startPlacement}
-                        className={primary}
-                      />
-                      {!!Object.keys(canvasPositions).length && (
-                        <button
-                          type="button"
-                          className={button}
-                          onClick={() => {
-                            setDraft({ ...current, canvasPositions: {} });
-                            setPlacement(null);
-                            requestFocus(null);
-                            resetViewport((version) => version + 1);
-                          }}
-                        >
-                          Sắp xếp lại sơ đồ
-                        </button>
-                      )}
-                    </div>
-                  )}
+                  </div>
                 </div>
               ))}
           </div>
@@ -1215,19 +1414,60 @@ function ScenarioEditor({
   inline,
   editable,
   onChange,
-  onDuplicate,
-  onDelete,
 }: {
   scenario: ScenarioFlow;
   inline: boolean;
   editable: boolean;
   onChange: (patch: Partial<ScenarioFlow>) => void;
-  onDuplicate: () => void;
-  onDelete: () => void;
 }) {
   const [trigger, setTrigger] = useState('');
+  const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const action = actionDetails[scenario.actionType];
   const normalized = trigger.trim().toLowerCase();
+  const replyMessages: ReplyMessageItem[] = scenario.replyMessages?.length
+    ? scenario.replyMessages
+    : scenario.replyTemplate !== undefined
+      ? [{ text: scenario.replyTemplate }]
+      : [{ text: '' }];
+
+  function updateReplyMessages(next: ReplyMessageItem[]) {
+    const normalizedList = next.length ? next : [{ text: '' }];
+    const joinedText = normalizedList
+      .map((item) => item.text?.trim())
+      .filter(Boolean)
+      .join('\n\n');
+    onChange({
+      replyMessages: normalizedList,
+      replyTemplate: joinedText || undefined,
+    });
+  }
+
+  async function uploadReplyImage(index: number, file: File) {
+    if (!editable) return;
+    setUploadError(null);
+    setUploadingIndex(index);
+    try {
+      const imageBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+        reader.readAsDataURL(file);
+      });
+      const upload = await api.post<{ url: string }>('/upload', {
+        imageBase64,
+        folder: 'ai',
+        customFilename: `orchestra-reply-${Date.now()}`,
+      });
+      updateReplyMessages(
+        replyMessages.map((item, i) => (i === index ? { ...item, imageUrl: upload.url } : item)),
+      );
+    } catch (error) {
+      setUploadError(errorMessage(error, 'Tải ảnh lên thất bại.'));
+    } finally {
+      setUploadingIndex(null);
+    }
+  }
   function addTrigger() {
     if (!normalized || !editable || scenario.triggers.includes(normalized)) return;
     onChange({ triggers: [...scenario.triggers, normalized] });
@@ -1236,47 +1476,25 @@ function ScenarioEditor({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span
-          className={`rounded-md px-2 py-1 text-xs font-medium ${scenario.enabled ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}
-        >
-          {scenario.enabled ? 'Đang bật' : 'Đã tắt'}
-        </span>
-        {editable && (
-          <div className="flex gap-1.5">
-            <button type="button" className={button} onClick={onDuplicate}>
-              <Copy className="size-3.5" /> Nhân bản
-            </button>
-            <button type="button" className={button} onClick={onDelete}>
-              <Trash2 className="size-3.5" /> Xóa
-            </button>
-          </div>
-        )}
-      </div>
-      <fieldset disabled={!editable} className="space-y-3.5">
-        <label className={fieldLabel}>
-          Tên
-          <input
-            className={input}
-            value={scenario.name}
-            onChange={(event) => onChange({ name: event.target.value })}
-          />
-        </label>
-        <label className={fieldLabel}>
-          Mô tả
+      <fieldset disabled={!editable} className="space-y-4">
+        <div>
           <textarea
-            className={input}
+            aria-label="Mô tả node"
+            className="w-full resize-none rounded-lg border border-transparent bg-slate-50/80 px-2.5 py-2 text-xs leading-5 text-slate-700 outline-none transition placeholder:text-slate-400 hover:bg-slate-100/70 focus:border-indigo-400 focus:bg-white"
             rows={2}
+            placeholder="Thêm mô tả cho node này…"
             value={scenario.description}
             onChange={(event) => onChange({ description: event.target.value })}
           />
-        </label>
-        <div className="flex flex-wrap items-end gap-3">
-          {!inline && (
-            <label className={`${fieldLabel} max-w-32`}>
-              Độ ưu tiên
+        </div>
+
+        {!inline && (
+          <div className="space-y-3 border-t border-slate-100 pt-3">
+            <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
+              <span>Độ ưu tiên</span>
               <input
-                className={input}
+                aria-label="Độ ưu tiên"
+                className="w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 text-center text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500"
                 type="number"
                 step="1"
                 value={scenario.priority}
@@ -1286,80 +1504,72 @@ function ScenarioEditor({
                 }}
               />
             </label>
-          )}
-          <label className="flex min-h-9 items-center gap-2 text-xs font-medium text-slate-700">
-            <input
-              type="checkbox"
-              checked={scenario.enabled}
-              onChange={(event) => onChange({ enabled: event.target.checked })}
-            />
-            {inline ? 'Bật bước' : 'Bật kịch bản'}
-          </label>
-        </div>
-        {!inline && (
-          <label className={fieldLabel}>
-            Điều kiện
-            <select
-              className={input}
-              value={scenario.triggerType}
-              onChange={(event) =>
-                onChange({
-                  triggerType: event.target.value as ScenarioTriggerType,
-                })
-              }
-            >
-              {Object.entries(triggerLabels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+            <label className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+              Điều kiện kích hoạt
+              <select
+                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13px] font-normal text-slate-800 normal-case outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
+                value={scenario.triggerType}
+                onChange={(event) =>
+                  onChange({
+                    triggerType: event.target.value as ScenarioTriggerType,
+                  })
+                }
+              >
+                {Object.entries(triggerLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         )}
         {!inline && scenario.triggerType !== 'fallback' && (
           <div className="space-y-2">
-            <div className="flex flex-wrap gap-1.5">
-              {[...new Set(scenario.triggers)].map((value) => (
-                <span
-                  key={value}
-                  className="inline-flex max-w-full items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-xs text-indigo-800"
-                >
-                  <span className="break-all">{value}</span>
-                  {editable && (
-                    <button
-                      type="button"
-                      aria-label={`Bỏ ${value}`}
-                      className="shrink-0"
-                      onClick={() =>
-                        onChange({ triggers: scenario.triggers.filter((item) => item !== value) })
-                      }
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  )}
-                </span>
-              ))}
-            </div>
+            {scenario.triggers.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {[...new Set(scenario.triggers)].map((value) => (
+                  <span
+                    key={value}
+                    className="inline-flex max-w-full items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50/80 px-2.5 py-0.5 text-xs font-medium text-indigo-700"
+                  >
+                    <span className="break-all">{value}</span>
+                    {editable && (
+                      <button
+                        type="button"
+                        aria-label={`Bỏ ${value}`}
+                        className="shrink-0 rounded-full p-0.5 text-indigo-500 hover:bg-indigo-100 hover:text-indigo-800"
+                        onClick={() =>
+                          onChange({ triggers: scenario.triggers.filter((item) => item !== value) })
+                        }
+                      >
+                        <X className="size-3" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
             {editable && (
               <form
-                className="flex gap-2"
+                className="flex gap-1.5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   addTrigger();
                 }}
               >
                 <input
-                  className={input}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500"
                   value={trigger}
                   onChange={(event) => setTrigger(event.target.value)}
                   aria-label={scenario.triggerType === 'intent' ? 'Nhãn ý định mới' : 'Từ khóa mới'}
                   placeholder={
-                    scenario.triggerType === 'intent' ? 'Nhãn ý định mới' : 'Từ khóa mới'
+                    scenario.triggerType === 'intent' ? 'Nhập nhãn ý định rồi Enter…' : 'Nhập từ khóa rồi Enter…'
                   }
                 />
                 <button
                   type="submit"
-                  className={button}
+                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-200/80 disabled:opacity-45"
                   disabled={!normalized || scenario.triggers.includes(normalized)}
                 >
                   Thêm
@@ -1368,33 +1578,146 @@ function ScenarioEditor({
             )}
           </div>
         )}
-        <label className={fieldLabel}>
-          Hành động
-          <select
-            data-orchestra-action
-            className={input}
-            value={scenario.actionType}
-            onChange={(event) => onChange({ actionType: event.target.value as ScenarioActionType })}
-          >
-            {Object.entries(actionDetails).map(([value, item]) => (
-              <option key={value} value={value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {action.field && (
-          <label className={fieldLabel}>
-            {action.fieldLabel}
-            <textarea
-              className={input}
-              rows={5}
-              value={scenario[action.field] ?? ''}
-              onChange={(event) => {
-                if (action.field) onChange({ [action.field]: event.target.value });
-              }}
-            />
+        <div className="space-y-1.5 border-t border-slate-100 pt-3">
+          <label className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+            Hành động
+            <select
+              data-orchestra-action
+              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13px] font-normal text-slate-800 normal-case outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
+              value={scenario.actionType}
+              onChange={(event) => onChange({ actionType: event.target.value as ScenarioActionType })}
+            >
+              {Object.entries(actionDetails).map(([value, item]) => (
+                <option key={value} value={value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
           </label>
+        </div>
+        {scenario.actionType === 'reply_template' ? (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-700">
+                Nội dung trả lời mẫu ({replyMessages.length})
+              </span>
+            </div>
+            {uploadError && (
+              <p role="alert" className="text-xs text-rose-600">
+                {uploadError}
+              </p>
+            )}
+            <div className="space-y-2.5">
+              {replyMessages.map((item, index) => (
+                <div
+                  key={index}
+                  className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                      Tin nhắn {index + 1}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <label
+                        title="Thêm ảnh"
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 hover:text-indigo-600 ${!editable || uploadingIndex === index ? 'pointer-events-none opacity-50' : ''}`}
+                      >
+                        <ImagePlus className="size-3.5" />
+                        <span>{uploadingIndex === index ? 'Đang tải…' : 'Ảnh'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          disabled={!editable || uploadingIndex !== null}
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = '';
+                            if (file) void uploadReplyImage(index, file);
+                          }}
+                        />
+                      </label>
+                      {editable && replyMessages.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`Xóa tin nhắn ${index + 1}`}
+                          title={`Xóa tin nhắn ${index + 1}`}
+                          onClick={() =>
+                            updateReplyMessages(replyMessages.filter((_, i) => i !== index))
+                          }
+                          className="grid size-5 place-items-center rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {item.imageUrl && (
+                    <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-white">
+                      <img
+                        src={item.imageUrl}
+                        alt={`Ảnh đính kèm tin nhắn ${index + 1}`}
+                        className="max-h-40 w-full object-contain"
+                      />
+                      {editable && (
+                        <button
+                          type="button"
+                          aria-label={`Xóa ảnh tin nhắn ${index + 1}`}
+                          title="Xóa ảnh"
+                          onClick={() =>
+                            updateReplyMessages(
+                              replyMessages.map((msg, i) =>
+                                i === index ? { ...msg, imageUrl: undefined } : msg,
+                              ),
+                            )
+                          }
+                          className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-slate-900/70 text-white hover:bg-slate-900"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <textarea
+                    aria-label={`Nội dung tin nhắn ${index + 1}`}
+                    className={input}
+                    rows={3}
+                    placeholder="Nhập nội dung tin nhắn…"
+                    value={item.text ?? ''}
+                    onChange={(event) =>
+                      updateReplyMessages(
+                        replyMessages.map((msg, i) =>
+                          i === index ? { ...msg, text: event.target.value } : msg,
+                        ),
+                      )
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+            {editable && (
+              <button
+                type="button"
+                onClick={() => updateReplyMessages([...replyMessages, { text: '' }])}
+                className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-200/80 focus-visible:outline-2 focus-visible:outline-indigo-600"
+              >
+                <Plus className="size-3.5" /> Thêm tin nhắn
+              </button>
+            )}
+          </div>
+        ) : (
+          action.field && (
+            <label className={fieldLabel}>
+              {action.fieldLabel}
+              <textarea
+                className={input}
+                rows={5}
+                value={scenario[action.field] ?? ''}
+                onChange={(event) => {
+                  if (action.field) onChange({ [action.field]: event.target.value });
+                }}
+              />
+            </label>
+          )
         )}
       </fieldset>
     </div>
@@ -1440,13 +1763,18 @@ function OrchestraPreview({
         onSubmit={(event) => {
           event.preventDefault();
           if (!message.trim()) return;
-          onRun(
-            previewOrchestraRoute(
+          onRun({
+            ...previewOrchestraRoute(
               { incomingText: message, isFirstMessage: first, intent },
               settings,
               scope,
             ),
-          );
+            input: {
+              query: message,
+              isFirstMessage: first,
+              ...(intent.trim() ? { intent: intent.trim() } : {}),
+            },
+          });
         }}
       >
         <label className={fieldLabel}>
@@ -1517,14 +1845,16 @@ function OrchestraPreview({
                 if (id === entryId) {
                   return (
                     <li key={id} className="flex items-center gap-2 text-slate-700">
-                      <UserRoundPen className="size-3.5 text-slate-500" /> {entryTitle}
+                      <UserRoundPen className="size-3.5 text-slate-500" />{' '}
+                      {settings.nodeTitles?.[entryId] ?? entryTitle}
                     </li>
                   );
                 }
                 if (id === routerId)
                   return (
                     <li key={id} className="flex items-center gap-2 text-slate-700">
-                      <GitBranch className="size-3.5 text-indigo-600" /> Điều phối kịch bản
+                      <GitBranch className="size-3.5 text-indigo-600" />{' '}
+                      {settings.nodeTitles?.[routerId] ?? defaultClassifierTitle}
                     </li>
                   );
                 const step = run.steps.find((item) => scenarioNodeId(item.id) === id);
@@ -1587,6 +1917,407 @@ function OrchestraPreview({
               )}
             </div>
           </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const inputVariableOptions = [
+  { value: 'sys.query', label: 'sys.query · Tin nhắn khách hàng' },
+  { value: 'sys.intent', label: 'sys.intent · Nhãn ý định' },
+  { value: 'sys.is_first_message', label: 'sys.is_first_message · Tin nhắn đầu tiên' },
+];
+
+function QuestionClassifierEditor({
+  config,
+  availableModels,
+  classes,
+  editable,
+  hasCustomPositions,
+  onChangeConfig,
+  onUpdateClass,
+  onDeleteClass,
+  onOpenClass,
+  onAddClass,
+  onResetLayout,
+}: {
+  config?: ClassifierConfig;
+  availableModels: string[];
+  classes: ScenarioFlow[];
+  editable: boolean;
+  hasCustomPositions: boolean;
+  onChangeConfig: (patch: Partial<ClassifierConfig>) => void;
+  onUpdateClass: (id: string, patch: Partial<ScenarioFlow>) => void;
+  onDeleteClass: (item: ScenarioFlow) => void;
+  onOpenClass: (id: string) => void;
+  onAddClass: () => void;
+  onResetLayout: () => void;
+}) {
+  const [advancedOpen, setAdvancedOpen] = useState(
+    Boolean(config?.instruction || config?.memoryEnabled || config?.visionEnabled),
+  );
+  const [outputOpen, setOutputOpen] = useState(true);
+  const [editingClassId, setEditingClassId] = useState<string | null>(null);
+  const [classNameDraft, setClassNameDraft] = useState('');
+  const selectedModel = config?.model ?? '';
+
+  function commitClassName(item: ScenarioFlow) {
+    const trimmed = classNameDraft.trim();
+    setEditingClassId(null);
+    if (!editable || !trimmed || trimmed === item.name) return;
+    onUpdateClass(item.id, { name: trimmed });
+  }
+  const modelOptions =
+    selectedModel && !availableModels.includes(selectedModel)
+      ? [selectedModel, ...availableModels]
+      : availableModels;
+
+  return (
+    <div className="space-y-4">
+      <fieldset disabled={!editable} className="space-y-4">
+        <div className="space-y-1.5">
+          <label className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+            Input Variables <span className="text-rose-500">*</span>
+          </label>
+          <select
+            aria-label="Query Variable"
+            className={input}
+            value={config?.inputVariable ?? 'sys.query'}
+            onChange={(event) => onChangeConfig({ inputVariable: event.target.value })}
+          >
+            {inputVariableOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+            Model <span className="text-rose-500">*</span>
+          </label>
+          <select
+            aria-label="Model"
+            className={input}
+            value={selectedModel}
+            onChange={(event) => onChangeConfig({ model: event.target.value })}
+          >
+            <option value="">Mặc định hệ thống</option>
+            {modelOptions.map((model) => (
+              <option key={model} value={model}>
+                {model}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="space-y-2 border-t border-slate-100 pt-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+              Class
+            </span>
+          </div>
+          <div className="space-y-2">
+            {classes.map((item, index) => {
+              const displayName = item.name || `Class ${index + 1}`;
+              return (
+                <div
+                  key={item.id}
+                  className="group rounded-xl border border-slate-200/90 bg-slate-50/70 transition focus-within:border-indigo-400 focus-within:bg-white"
+                >
+                  <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1">
+                    {editable && editingClassId === item.id ? (
+                      <input
+                        autoFocus
+                        aria-label={`Tên Class ${index + 1}`}
+                        value={classNameDraft}
+                        onChange={(event) => setClassNameDraft(event.target.value)}
+                        onBlur={() => commitClassName(item)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            commitClassName(item);
+                          } else if (event.key === 'Escape') {
+                            event.preventDefault();
+                            setEditingClassId(null);
+                          }
+                        }}
+                        className="min-w-0 flex-1 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-100"
+                      />
+                    ) : (
+                      <span
+                        onDoubleClick={() => {
+                          if (!editable) return;
+                          setClassNameDraft(displayName);
+                          setEditingClassId(item.id);
+                        }}
+                        title={editable ? `${displayName} (nhấn đúp để đổi tên)` : displayName}
+                        className={`min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wide text-slate-600 uppercase ${editable ? 'cursor-text' : ''}`}
+                      >
+                        {displayName}
+                      </span>
+                    )}
+                    {editable && (
+                      <button
+                        type="button"
+                        aria-label={`Xóa ${displayName}`}
+                        title={`Xóa ${displayName}`}
+                        onClick={() => onDeleteClass(item)}
+                        className="grid size-5 shrink-0 place-items-center rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="px-3 pt-0.5 pb-2">
+                    <textarea
+                      aria-label={`Mô tả ${displayName}`}
+                      rows={2}
+                      className="w-full resize-none bg-transparent text-xs leading-5 text-slate-700 outline-none placeholder:text-slate-400"
+                      value={item.description}
+                      placeholder="Nhập chủ đề hoặc mô tả câu hỏi cho class này…"
+                      onChange={(event) => onUpdateClass(item.id, { description: event.target.value })}
+                    />
+                    <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                      <span>{item.enabled ? triggerLabels[item.triggerType] : 'Đã tắt'}</span>
+                      <span className="tabular-nums">{item.description.length}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {!classes.length && (
+              <p className="rounded-lg border border-dashed border-slate-200 px-3 py-2 text-xs text-slate-500">
+                Chưa có class phân loại nào.
+              </p>
+            )}
+          </div>
+          {editable && (
+            <div className="pt-0.5">
+              <button
+                type="button"
+                onClick={onAddClass}
+                className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-200/80 focus-visible:outline-2 focus-visible:outline-indigo-600"
+              >
+                <Plus className="size-3.5" /> Add Class
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="border-t border-slate-100 pt-3">
+          <button
+            type="button"
+            onClick={() => setAdvancedOpen((open) => !open)}
+            className="flex w-full items-center justify-between text-left text-[11px] font-semibold tracking-wide text-slate-600 uppercase"
+          >
+            <span>Advanced Setting</span>
+            {advancedOpen ? (
+              <ChevronDown className="size-3.5 text-slate-500" />
+            ) : (
+              <ChevronRight className="size-3.5 text-slate-500" />
+            )}
+          </button>
+          {advancedOpen && (
+            <div className="mt-2.5 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <label className={fieldLabel}>
+                Instruction
+                <textarea
+                  className={input}
+                  rows={3}
+                  placeholder="Nhập chỉ dẫn bổ sung để phân loại câu hỏi chính xác hơn…"
+                  value={config?.instruction ?? ''}
+                  onChange={(event) => onChangeConfig({ instruction: event.target.value })}
+                />
+              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config?.memoryEnabled)}
+                    onChange={(event) =>
+                      onChangeConfig({
+                        memoryEnabled: event.target.checked,
+                        memoryWindow: event.target.checked ? (config?.memoryWindow ?? 50) : undefined,
+                      })
+                    }
+                  />
+                  Memory
+                </label>
+                {config?.memoryEnabled && (
+                  <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                    Window
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      className="w-16 rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800"
+                      value={config?.memoryWindow ?? 50}
+                      onChange={(event) => {
+                        const value = event.target.valueAsNumber;
+                        if (Number.isFinite(value)) onChangeConfig({ memoryWindow: value });
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={Boolean(config?.visionEnabled)}
+                  onChange={(event) => onChangeConfig({ visionEnabled: event.target.checked })}
+                />
+                Vision
+              </label>
+            </div>
+          )}
+        </div>
+      </fieldset>
+
+      <div className="border-t border-slate-100 pt-3">
+        <button
+          type="button"
+          onClick={() => setOutputOpen((open) => !open)}
+          className="flex w-full items-center justify-between text-left text-[11px] font-semibold tracking-wide text-slate-600 uppercase"
+        >
+          <span>Output Variable</span>
+          {outputOpen ? (
+            <ChevronDown className="size-3.5 text-slate-500" />
+          ) : (
+            <ChevronRight className="size-3.5 text-slate-500" />
+          )}
+        </button>
+        {outputOpen && (
+          <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+            <div className="flex items-center gap-2">
+              <code className="font-semibold text-slate-800">class_name</code>
+              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
+                String
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Tên nhánh phân loại khớp với tin nhắn đầu vào.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2 border-t border-slate-100 pt-3">
+        <span className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+          Next Step
+        </span>
+        {classes.length > 0 ? (
+          <div className="space-y-1.5">
+            {classes.map((item, index) => {
+              const action = actionDetails[item.actionType];
+              const Icon = action.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onOpenClass(item.id)}
+                  className="flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left text-xs hover:border-indigo-300 hover:bg-slate-50"
+                >
+                  <span
+                    className={`grid size-5 shrink-0 place-items-center rounded ${action.style}`}
+                  >
+                    <Icon aria-hidden="true" data-colored="true" className="size-3 stroke-white!" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-medium text-slate-800">
+                    Class {index + 1} → {item.name || 'Kịch bản chưa đặt tên'}
+                  </span>
+                  <ArrowUpRight className="size-3.5 shrink-0 text-slate-400" />
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500">Chưa có node bước tiếp theo.</p>
+        )}
+        {editable && hasCustomPositions && (
+          <button type="button" className={button} onClick={onResetLayout}>
+            Sắp xếp lại sơ đồ
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function NodeLastRunView({
+  run,
+  isClassifier,
+  onPreview,
+  onOpenScenario,
+}: {
+  run: OrchestraRun | null;
+  isClassifier: boolean;
+  onPreview: () => void;
+  onOpenScenario: (id: string) => void;
+}) {
+  if (!run) {
+    return (
+      <div className="space-y-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center">
+        <p className="text-xs text-slate-600">Chưa có dữ liệu chạy thử gần nhất cho node này.</p>
+        <button type="button" className={primary} onClick={onPreview}>
+          <Play className="size-3.5" /> Chạy thử ngay
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3 text-xs">
+      <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+        <span className="font-semibold text-slate-700">Trạng thái</span>
+        <span
+          className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+            run.matched
+              ? 'bg-emerald-100 text-emerald-800'
+              : 'bg-amber-100 text-amber-800'
+          }`}
+        >
+          {run.matched ? 'SUCCEEDED' : 'NO MATCH'}
+        </span>
+      </div>
+      {run.input && (
+        <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-3">
+          <span className="text-[11px] font-semibold text-slate-500 uppercase">Input</span>
+          <pre className="mt-1 overflow-x-auto rounded bg-slate-900 p-2.5 text-[11px] text-slate-100">
+            {JSON.stringify(run.input, null, 2)}
+          </pre>
+        </div>
+      )}
+      <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-3">
+        <span className="text-[11px] font-semibold text-slate-500 uppercase">Output</span>
+        <pre className="mt-1 overflow-x-auto rounded bg-slate-900 p-2.5 text-[11px] text-slate-100">
+          {JSON.stringify(
+            isClassifier
+              ? { class_name: run.matched?.name ?? null }
+              : {
+                  matched: run.matched?.name ?? null,
+                  actionType: run.matched?.actionType ?? null,
+                  steps: run.steps.map((step) => step.name),
+                },
+            null,
+            2,
+          )}
+        </pre>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} onClick={onPreview}>
+          <Play className="size-3.5" /> Chạy thử lại
+        </button>
+        {run.matched && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => onOpenScenario(run.matched!.id)}
+          >
+            Mở nhánh khớp
+          </button>
         )}
       </div>
     </div>

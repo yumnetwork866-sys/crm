@@ -136,7 +136,7 @@ export function AiOrchestraAddNode({
             onClose?.();
           }
         }}
-        className="fixed inset-auto top-2 left-2 m-0 max-h-[calc(100dvh_-_1rem)] w-[min(25rem,calc(100vw_-_1rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
+        className="pointer-events-auto fixed inset-auto top-2 left-2 m-0 max-h-[calc(100dvh_-_1rem)] w-[min(25rem,calc(100vw_-_1rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
       >
         <h3
           id={`${id}-title`}

@@ -223,4 +223,63 @@ describe('aiOrchestraSettings', () => {
     expect(matchScenario(input, intentRule)).toBeNull();
     expect(matchScenario({ ...input, intent: ' Hóa Đơn ' }, intentRule)?.id).toBe('invoice');
   });
+
+  it('normalizes nodeTitles for start and classifier nodes', () => {
+    const resolved = resolveOrchestraSettings({
+      nodeTitles: {
+        [orchestraEntryNodeId]: '  Khách hàng  ',
+        [orchestraRouterNodeId]: 'Phân loại câu hỏi',
+        unknown_node: 'Ignored',
+        empty: '   ',
+      },
+    });
+
+    expect(resolved.nodeTitles).toEqual({
+      [orchestraEntryNodeId]: 'Khách hàng',
+      [orchestraRouterNodeId]: 'Phân loại câu hỏi',
+    });
+  });
+
+  it('normalizes classifierConfig fields safely', () => {
+    const resolved = resolveOrchestraSettings({
+      classifierConfig: {
+        inputVariable: ' sys.intent ',
+        model: ' gpt-4o-mini ',
+        instruction: 'Phân loại theo ngữ cảnh CRM',
+        memoryEnabled: true,
+        memoryWindow: 999,
+        visionEnabled: true,
+      },
+    });
+
+    expect(resolved.classifierConfig).toEqual({
+      inputVariable: 'sys.intent',
+      model: 'gpt-4o-mini',
+      instruction: 'Phân loại theo ngữ cảnh CRM',
+      memoryEnabled: true,
+      memoryWindow: 200,
+      visionEnabled: true,
+    });
+  });
+
+  it('normalizes replyMessages with text and imageUrl', () => {
+    const resolved = resolveOrchestraSettings({
+      scenarios: [
+        {
+          id: 'multi',
+          actionType: 'reply_template',
+          replyMessages: [
+            { text: 'Tin nhắn 1', imageUrl: ' /uploads/ai/sample.png ' },
+            { text: 'Tin nhắn 2' },
+            { text: '', imageUrl: '   ' },
+          ],
+        },
+      ],
+    });
+
+    expect(resolved.scenarios[0].replyMessages).toEqual([
+      { text: 'Tin nhắn 1', imageUrl: '/uploads/ai/sample.png' },
+      { text: 'Tin nhắn 2' },
+    ]);
+  });
 });
