@@ -388,8 +388,9 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
           : 'prompt_override';
         const replyTemplate =
           typeof item.replyTemplate === 'string' ? item.replyTemplate : undefined;
-        const replyMessages = Array.isArray(item.replyMessages)
-          ? item.replyMessages
+        const rawReplyMessages: unknown = item.replyMessages;
+        const replyMessages = Array.isArray(rawReplyMessages)
+          ? rawReplyMessages
               .filter((entry: unknown): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
               .map((entry): ReplyMessageItem => ({
                 ...(typeof entry.text === 'string' && entry.text.length > 0 ? { text: entry.text } : {}),
@@ -437,12 +438,14 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
     raw.nodeTitles && typeof raw.nodeTitles === 'object'
       ? Object.fromEntries(
           Object.entries(raw.nodeTitles as Record<string, unknown>)
-            .filter(
-              ([key, title]): title is [string, string] =>
+            .filter((entry): entry is [string, string] => {
+              const [key, title] = entry;
+              return (
                 (key === orchestraEntryNodeId || key === orchestraRouterNodeId) &&
                 typeof title === 'string' &&
-                title.trim().length > 0,
-            )
+                title.trim().length > 0
+              );
+            })
             .map(([key, title]) => [key, title.trim()]),
         )
       : undefined;
