@@ -74,7 +74,8 @@ export function useSuggestedReplies({
   }, [activeThread]);
 
   const lastMessage = activeThread?.lastMessage;
-  const isCustomerLast = lastMessage?.sender === 'customer';
+  const isCustomerLast =
+    lastMessage?.sender === 'customer' && Boolean(lastMessage?.content?.trim());
   const requestKey =
     activeThread?.threadId && lastMessage?.id
       ? JSON.stringify([activeThread.threadId, lastMessage.id, brandName || ''])
@@ -115,15 +116,15 @@ export function useSuggestedReplies({
           },
           body: JSON.stringify({
             force,
-            phone: thread.customerPhone,
-            customerId: thread.lastMessage.customerId,
-            businessPhoneNumberId: thread.lastMessage.businessPhoneNumberId,
-            customerName: thread.customerName,
-            brandName,
+            phone: thread.customerPhone || undefined,
+            customerId: thread.lastMessage.customerId || undefined,
+            businessPhoneNumberId: thread.lastMessage.businessPhoneNumberId || undefined,
+            customerName: thread.customerName || undefined,
+            brandName: brandName || undefined,
             messages: (thread.messages || []).slice(-10).map((message) => ({
               sender: message.sender,
-              content: message.content,
-              timestamp: message.timestamp,
+              content: message.content || '',
+              timestamp: message.timestamp || undefined,
             })),
           }),
           signal: controller.signal,

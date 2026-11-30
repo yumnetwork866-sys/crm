@@ -191,4 +191,25 @@ describe('suggested replies request lifecycle', () => {
     unmount();
     expect(requests[1].signal.aborted).toBe(true);
   });
+
+  it('skips requesting suggestions when the last customer message has no text content', () => {
+    const emptyTextThread = thread('a', 'm_empty');
+    emptyTextThread.lastMessage.content = '   ';
+    const output = render({ activeThread: emptyTextThread });
+    expect(output.isLoading).toBe(false);
+    expect(output.isVisible).toBe(false);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('omits null optional fields from the request payload', () => {
+    const nullableThread = thread('a', 'm_null');
+    nullableThread.lastMessage.customerId = null as unknown as string;
+    nullableThread.lastMessage.businessPhoneNumberId = null as unknown as string;
+    render({ activeThread: nullableThread, brandName: undefined });
+    expect(requests).toHaveLength(1);
+    const payload = JSON.parse(requests[0].body);
+    expect('customerId' in payload).toBe(false);
+    expect('businessPhoneNumberId' in payload).toBe(false);
+    expect('brandName' in payload).toBe(false);
+  });
 });

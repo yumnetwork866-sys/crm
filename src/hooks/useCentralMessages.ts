@@ -262,22 +262,9 @@ export function useCentralMessages({
     (update) => {
       const targetKey = centralMessagesQueryKeyRef.current;
       queryClient.setQueryData<InfiniteData<MessagePage, string | null>>(targetKey, (data) => {
+        if (!data) return data;
         const current = flattenMessagePages(data);
         const next = typeof update === 'function' ? update(current) : update;
-        if (!data) {
-          return {
-            pages: [
-              {
-                messages: next,
-                nextCursor: null,
-                hasMore: false,
-                limit: 30,
-                direction: 'before',
-              },
-            ],
-            pageParams: [null],
-          };
-        }
         return replaceInfinitePagesWithMessages(data, next);
       });
     },

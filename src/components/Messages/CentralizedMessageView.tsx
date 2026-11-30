@@ -183,6 +183,15 @@ export const CentralizedMessageView: React.FC<CentralizedMessageViewProps> = ({
   }, [onSelectCustomerThread]);
 
   useEffect(() => {
+    if (selectedCustomerId || !activeThread) return;
+    onSelectCustomerThread(
+      activeThread.threadId,
+      activeThread.customerPhone,
+      activeThread.messages.map((message) => message.id),
+    );
+  }, [activeThread, onSelectCustomerThread, selectedCustomerId]);
+
+  useEffect(() => {
     const compactQuery = window.matchMedia('(max-width: 1023px)');
     const mobileQuery = window.matchMedia('(max-width: 639px)');
     const handleLayoutChange = (event: MediaQueryListEvent) => {
