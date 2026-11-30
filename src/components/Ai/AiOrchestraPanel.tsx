@@ -87,7 +87,8 @@ const defaultClassifierTitle = classifierOption?.label ?? 'Question Classifier';
 
 const triggerLabels: Record<ScenarioTriggerType, string> = {
   keyword: 'Từ khóa',
-  first_message: 'Tin nhắn đầu tiên hoặc lời chào',
+  exact_message: 'Khớp tin nhắn',
+  first_message: 'Tin nhắn đầu tiên',
   complaint: 'Từ khóa khiếu nại',
   intent: 'Nhãn ý định',
   fallback: 'Dự phòng',
@@ -1582,9 +1583,19 @@ function ScenarioEditor({
                   className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-indigo-500"
                   value={trigger}
                   onChange={(event) => setTrigger(event.target.value)}
-                  aria-label={scenario.triggerType === 'intent' ? 'Nhãn ý định mới' : 'Từ khóa mới'}
+                  aria-label={
+                    scenario.triggerType === 'intent'
+                      ? 'Nhãn ý định mới'
+                      : scenario.triggerType === 'exact_message'
+                        ? 'Tin nhắn khớp chính xác mới'
+                        : 'Từ khóa mới'
+                  }
                   placeholder={
-                    scenario.triggerType === 'intent' ? 'Nhập nhãn ý định rồi Enter…' : 'Nhập từ khóa rồi Enter…'
+                    scenario.triggerType === 'intent'
+                      ? 'Nhập nhãn ý định rồi Enter…'
+                      : scenario.triggerType === 'exact_message'
+                        ? 'Nhập chính xác tin nhắn rồi Enter…'
+                        : 'Nhập từ khóa rồi Enter…'
                   }
                 />
                 <button

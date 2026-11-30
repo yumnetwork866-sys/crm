@@ -1,4 +1,10 @@
-export type ScenarioTriggerType = 'intent' | 'keyword' | 'first_message' | 'complaint' | 'fallback';
+export type ScenarioTriggerType =
+  | 'intent'
+  | 'keyword'
+  | 'exact_message'
+  | 'first_message'
+  | 'complaint'
+  | 'fallback';
 
 export type ScenarioActionType =
   'reply_template' | 'prompt_override' | 'escalate_human' | 'rag_knowledge';
@@ -175,6 +181,13 @@ export function matchScenario(
       if (input.isFirstMessage) return scenario;
       const isGreeting = scenario.triggers.some((trigger) => hasKeywordMatch(textLower, trigger));
       if (isGreeting) return scenario;
+    } else if (scenario.triggerType === 'exact_message') {
+      if (
+        textLower &&
+        scenario.triggers.some((trigger) => trigger.trim().toLowerCase() === textLower)
+      ) {
+        return scenario;
+      }
     } else if (scenario.triggerType === 'keyword') {
       const hasKeyword = scenario.triggers.some((trigger) => hasKeywordMatch(textLower, trigger));
       if (hasKeyword) return scenario;
@@ -365,6 +378,7 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
         const validTriggers: ScenarioTriggerType[] = [
           'intent',
           'keyword',
+          'exact_message',
           'first_message',
           'complaint',
           'fallback',

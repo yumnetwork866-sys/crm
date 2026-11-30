@@ -224,6 +224,16 @@ describe('aiOrchestraSettings', () => {
     expect(matchScenario({ ...input, intent: ' Hóa Đơn ' }, intentRule)?.id).toBe('invoice');
   });
 
+  it('only matches an exact_message rule when the full incoming text matches', () => {
+    const exactRule = resolveOrchestraSettings({
+      scenarios: [{ id: 'exact_menu', triggerType: 'exact_message', triggers: ['Xem Menu'] }],
+    }).scenarios;
+
+    expect(matchScenario({ incomingText: '  xem menu  ' }, exactRule)?.id).toBe('exact_menu');
+    expect(matchScenario({ incomingText: 'Cho mình xem menu nhé' }, exactRule)).toBeNull();
+    expect(matchScenario({ incomingText: '   ' }, exactRule)).toBeNull();
+  });
+
   it('normalizes nodeTitles for start and classifier nodes', () => {
     const resolved = resolveOrchestraSettings({
       nodeTitles: {
