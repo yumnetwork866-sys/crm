@@ -285,8 +285,11 @@ export function previewOrchestraRoute(
     ),
   );
   const variables: Record<string, string | boolean | undefined> = {
+    'user.input': input.incomingText,
     'sys.query': input.incomingText,
+    'user.intent': input.intent ?? '',
     'sys.intent': input.intent ?? '',
+    'user.is_first_message': Boolean(input.isFirstMessage),
     'sys.is_first_message': Boolean(input.isFirstMessage),
     'sys.brand': input.brandName ?? '',
     'sys.waba_phone_id': input.wabaPhoneId ?? '',
@@ -526,7 +529,7 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
                       .filter((c: any) => c && typeof c === 'object' && typeof c.variable === 'string')
                       .map((c: any): IfElseCondition => ({
                         variable: c.variable.trim(),
-                        operator: validOperators.includes(c.operator) ? c.operator : 'contains',
+                        operator: validOperators.includes(c.operator) ? c.operator : 'equals',
                         ...(typeof c.value === 'string' ? { value: c.value } : {}),
                       }))
                   : [],

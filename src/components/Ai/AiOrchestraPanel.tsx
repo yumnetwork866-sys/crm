@@ -522,7 +522,7 @@ export function AiOrchestraPanel({
       : undefined;
     const baseConfig: IfElseConfig = ifScenario.ifElseConfig ?? {
       logicalOperator: 'and',
-      conditions: [{ variable: '', operator: 'contains', value: '' }],
+      conditions: [{ variable: '', operator: 'equals', value: '' }],
     };
     const nextConfig: IfElseConfig = {
       ...baseConfig,
@@ -688,7 +688,7 @@ export function AiOrchestraPanel({
             ? {
                 ifElseConfig: {
                   logicalOperator: 'and' as const,
-                  conditions: [{ variable: '', operator: 'contains' as const, value: '' }],
+                  conditions: [{ variable: '', operator: 'equals' as const, value: '' }],
                 },
               }
             : {}),
@@ -737,7 +737,7 @@ export function AiOrchestraPanel({
           if (scenarioNodeId(item.id) !== ifBranch.ifNodeId) return item;
           const baseConfig: IfElseConfig = item.ifElseConfig ?? {
             logicalOperator: 'and',
-            conditions: [{ variable: 'sys.query', operator: 'contains', value: '' }],
+            conditions: [{ variable: '', operator: 'equals', value: '' }],
           };
           return {
             ...item,
@@ -1876,13 +1876,14 @@ function IfElseEditor({
   onChange: (next: IfElseConfig) => void;
 }) {
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [editingVarIndex, setEditingVarIndex] = useState<number | null>(null);
   const current: IfElseConfig = config ?? {
     logicalOperator: 'and',
-    conditions: [{ variable: '', operator: 'contains', value: '' }],
+    conditions: [{ variable: '', operator: 'equals', value: '' }],
   };
   const conditions = current.conditions.length
     ? current.conditions
-    : [{ variable: '', operator: 'contains' as const, value: '' }];
+    : [{ variable: '', operator: 'equals' as const, value: '' }];
 
   function updateCondition(index: number, patch: Partial<IfElseCondition>) {
     onChange({
@@ -1899,7 +1900,10 @@ function IfElseEditor({
       event.dataTransfer.getData('application/x-orchestra-var') ||
       event.dataTransfer.getData('text/plain');
     const variable = raw.replace(/^\{\{\s*|\s*\}\}$/g, '').trim();
-    if (variable) updateCondition(index, { variable });
+    if (variable) {
+      setEditingVarIndex(null);
+      updateCondition(index, { variable });
+    }
   }
 
   return (
@@ -1927,18 +1931,59 @@ function IfElseEditor({
                         if (dragOverIndex === index) setDragOverIndex(null);
                       }}
                       onDrop={(event) => handleVariableDrop(index, event)}
-                      className={`flex min-w-0 flex-1 items-center transition ${
+                      className={`flex min-w-0 flex-1 items-center px-2 py-1 transition ${
                         dragOverIndex === index ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-400' : ''
                       }`}
                     >
-                      <input
-                        type="text"
-                        aria-label={`Biến điều kiện ${index + 1}`}
-                        placeholder="Kéo biến từ Input…"
-                        className="min-w-0 flex-1 bg-transparent px-2.5 py-1.5 font-mono text-xs text-slate-800 outline-none placeholder:font-sans placeholder:text-slate-400"
-                        value={cond.variable}
-                        onChange={(event) => updateCondition(index, { variable: event.target.value })}
-                      />
+                      {cond.variable.trim() && editingVarIndex !== index ? (
+                        <span
+                          className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                            cond.variable.startsWith('user.')
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : cond.variable.startsWith('sys.')
+                                ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                                : 'border-sky-200 bg-sky-50 text-sky-700'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={!editable}
+                            onClick={() => setEditingVarIndex(index)}
+                            className="truncate text-left disabled:cursor-default"
+                            title="Bấm để sửa hoặc kéo biến khác đè lên"
+                          >
+                            {cond.variable}
+                          </button>
+                          {editable && (
+                            <button
+                              type="button"
+                              aria-label="Xóa biến"
+                              onClick={() => updateCondition(index, { variable: '' })}
+                              className="shrink-0 rounded p-0.5 opacity-70 hover:bg-black/5 hover:opacity-100"
+                            >
+                              <X className="size-3" />
+                            </button>
+                          )}
+                        </span>
+                      ) : (
+                        <input
+                          type="text"
+                          autoFocus={editingVarIndex === index}
+                          aria-label={`Biến điều kiện ${index + 1}`}
+                          placeholder="value 1"
+                          className="min-w-0 flex-1 bg-transparent px-0.5 py-0.5 font-mono text-xs text-slate-800 outline-none placeholder:font-sans placeholder:text-slate-400"
+                          value={cond.variable}
+                          onBlur={() => {
+                            if (editingVarIndex === index) setEditingVarIndex(null);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === 'Escape') {
+                              setEditingVarIndex(null);
+                            }
+                          }}
+                          onChange={(event) => updateCondition(index, { variable: event.target.value })}
+                        />
+                      )}
                     </div>
                     <select
                       aria-label={`Toán tử điều kiện ${index + 1}`}
@@ -1959,7 +2004,7 @@ function IfElseEditor({
                     <input
                       type="text"
                       aria-label={`Giá trị so sánh ${index + 1}`}
-                      placeholder="value"
+                      placeholder="value 2"
                       className="w-full bg-transparent px-2.5 py-1.5 text-xs text-slate-800 outline-none placeholder:text-slate-400"
                       value={cond.value ?? ''}
                       onChange={(event) => updateCondition(index, { value: event.target.value })}
@@ -2014,7 +2059,7 @@ function IfElseEditor({
               ...current,
               conditions: [
                 ...conditions,
-                { variable: '', operator: 'contains', value: '' },
+                { variable: '', operator: 'equals', value: '' },
               ],
             })
           }
@@ -2382,14 +2427,14 @@ function OrchestraPreview({
 }
 
 const systemVariables = [
-  { name: 'sys.query', type: 'String', desc: 'Nội dung tin nhắn khách hàng' },
-  { name: 'sys.intent', type: 'String', desc: 'Nhãn ý định (nếu có)' },
-  { name: 'sys.is_first_message', type: 'Boolean', desc: 'Tin nhắn đầu tiên' },
   { name: 'sys.brand', type: 'String', desc: 'Tên thương hiệu / WABA' },
   { name: 'sys.waba_phone_id', type: 'String', desc: 'ID số điện thoại WABA' },
 ] as const;
 
 const userVariables = [
+  { name: 'user.input', type: 'String', desc: 'Nội dung tin nhắn khách hàng' },
+  { name: 'user.intent', type: 'String', desc: 'Nhãn ý định (nếu có)' },
+  { name: 'user.is_first_message', type: 'Boolean', desc: 'Tin nhắn đầu tiên' },
   { name: 'user.id', type: 'String', desc: 'ID khách hàng (nếu có)' },
   { name: 'user.name', type: 'String', desc: 'Tên khách hàng' },
   { name: 'user.phone', type: 'String', desc: 'Số điện thoại khách hàng' },
@@ -2454,7 +2499,7 @@ function QuestionClassifierEditor({
           <select
             aria-label="Query Variable"
             className={input}
-            value={config?.inputVariable ?? 'sys.query'}
+            value={config?.inputVariable ?? 'user.input'}
             onChange={(event) => onChangeConfig({ inputVariable: event.target.value })}
           >
             {inputVariableOptions.map((option) => (
@@ -2758,7 +2803,7 @@ function NodeInputPane({ run }: { run: OrchestraRun | null }) {
                   event.dataTransfer.setData('text/plain', variable.name);
                   event.dataTransfer.effectAllowed = 'copy';
                 }}
-                title={`${variable.desc} (kéo sang điều kiện)`}
+                title={variable.desc}
                 className="flex cursor-grab items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-xs transition hover:border-indigo-300 hover:bg-indigo-50/40 active:cursor-grabbing"
               >
                 <code className="truncate font-semibold text-slate-800">{variable.name}</code>
