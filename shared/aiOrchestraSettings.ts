@@ -7,7 +7,33 @@ export type ScenarioTriggerType =
   | 'fallback';
 
 export type ScenarioActionType =
-  'reply_template' | 'prompt_override' | 'escalate_human' | 'rag_knowledge';
+  | 'reply_template'
+  | 'prompt_override'
+  | 'escalate_human'
+  | 'rag_knowledge'
+  | 'if_else';
+
+export type IfElseOperator =
+  | 'equals'
+  | 'not_equals'
+  | 'contains'
+  | 'not_contains'
+  | 'starts_with'
+  | 'is_empty'
+  | 'is_not_empty';
+
+export interface IfElseCondition {
+  variable: string;
+  operator: IfElseOperator;
+  value?: string;
+}
+
+export interface IfElseConfig {
+  logicalOperator: 'and' | 'or';
+  conditions: IfElseCondition[];
+  trueTargetId?: string;
+  falseTargetId?: string;
+}
 
 export interface ReplyMessageItem {
   text?: string;
@@ -26,6 +52,7 @@ export interface ScenarioFlow {
   replyMessages?: ReplyMessageItem[];
   promptOverride?: string;
   escalateMessage?: string;
+  ifElseConfig?: IfElseConfig;
   priority: number;
   fromInput?: true;
   fromRouter?: true;
@@ -170,7 +197,9 @@ export function matchScenario(
   const intent = input.intent?.trim().toLowerCase();
 
   for (const scenario of activeScenarios) {
-    if (scenario.triggerType === 'intent') {
+    if (scenario.actionType === 'if_else') {
+      return scenario;
+    } else if (scenario.triggerType === 'intent') {
       if (intent && scenario.triggers.some((trigger) => trigger.trim().toLowerCase() === intent)) {
         return scenario;
       }
@@ -197,8 +226,45 @@ export function matchScenario(
   return activeScenarios.find((scenario) => scenario.triggerType === 'fallback') ?? null;
 }
 
+export function evaluateIfElse(
+  config: IfElseConfig | undefined,
+  variables: Record<string, string | boolean | undefined>,
+): boolean {
+  const conditions = config?.conditions ?? [];
+  if (conditions.length === 0) return false;
+  const check = (cond: IfElseCondition): boolean => {
+    const raw = variables[cond.variable];
+    const actual = (raw === undefined ? '' : String(raw)).trim().toLowerCase();
+    const expected = (cond.value ?? '').trim().toLowerCase();
+    switch (cond.operator) {
+      case 'equals':
+        return actual === expected;
+      case 'not_equals':
+        return actual !== expected;
+      case 'contains':
+        return expected.length > 0 && actual.includes(expected);
+      case 'not_contains':
+        return expected.length === 0 || !actual.includes(expected);
+      case 'starts_with':
+        return expected.length > 0 && actual.startsWith(expected);
+      case 'is_empty':
+        return actual.length === 0;
+      case 'is_not_empty':
+        return actual.length > 0;
+      default:
+        return false;
+    }
+  };
+  return config?.logicalOperator === 'or' ? conditions.some(check) : conditions.every(check);
+}
+
 export function previewOrchestraRoute(
-  input: Parameters<typeof matchScenario>[0],
+  input: Parameters<typeof matchScenario>[0] & {
+    wabaPhoneId?: string;
+    userId?: string;
+    userName?: string;
+    userPhone?: string;
+  },
   settings: OrchestraSettings,
   scope: 'workflow' | 'classifier' = 'workflow',
 ) {
@@ -207,7 +273,7 @@ export function previewOrchestraRoute(
   const byId = new Map(scenarios.map((scenario) => [scenario.id, scenario]));
   const stepIds = new Set(edgeSteps.flatMap((edge) => edge.stepIds));
   const disconnectedIds = new Set(disconnected?.scenarioIds);
-  const matched = matchScenario(
+  const initialMatched = matchScenario(
     input,
     scenarios.filter(
       ({ id, fromInput, fromRouter }) =>
@@ -218,9 +284,19 @@ export function previewOrchestraRoute(
           : fromInput || classifierConnected),
     ),
   );
+  const variables: Record<string, string | boolean | undefined> = {
+    'sys.query': input.incomingText,
+    'sys.intent': input.intent ?? '',
+    'sys.is_first_message': Boolean(input.isFirstMessage),
+    'sys.brand': input.brandName ?? '',
+    'sys.waba_phone_id': input.wabaPhoneId ?? '',
+    'user.id': input.userId ?? '',
+    'user.name': input.userName ?? '',
+    'user.phone': input.userPhone ?? '',
+  };
   const steps: ScenarioFlow[] = [];
   if (scope === 'classifier' && !classifierRemoved) {
-    return { matched, path: [orchestraRouterNodeId], steps };
+    return { matched: initialMatched, path: [orchestraRouterNodeId], steps };
   }
   const path = [orchestraEntryNodeId];
   function follow(targetId: string) {
@@ -234,8 +310,20 @@ export function previewOrchestraRoute(
     }
     path.push(targetId);
   }
-  if (classifierConnected && !matched?.fromInput) follow(orchestraRouterNodeId);
-  if (matched) follow(orchestraScenarioNodeId(matched.id));
+  if (classifierConnected && !initialMatched?.fromInput) follow(orchestraRouterNodeId);
+  let matched = initialMatched;
+  const visited = new Set<string>();
+  while (matched && !visited.has(matched.id)) {
+    visited.add(matched.id);
+    follow(orchestraScenarioNodeId(matched.id));
+    if (matched.actionType !== 'if_else') break;
+    const passed = evaluateIfElse(matched.ifElseConfig, variables);
+    const nextId = passed ? matched.ifElseConfig?.trueTargetId : matched.ifElseConfig?.falseTargetId;
+    const nextScenario = nextId ? byId.get(nextId) : undefined;
+    if (!nextScenario || !nextScenario.enabled || visited.has(nextScenario.id)) break;
+    steps.push(matched);
+    matched = nextScenario;
+  }
   return { matched, path, steps };
 }
 
@@ -396,6 +484,7 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
           'prompt_override',
           'escalate_human',
           'rag_knowledge',
+          'if_else',
         ];
         const actionType: ScenarioActionType = validActions.includes(item.actionType)
           ? item.actionType
@@ -418,6 +507,37 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
           typeof item.promptOverride === 'string' ? item.promptOverride : undefined;
         const escalateMessage =
           typeof item.escalateMessage === 'string' ? item.escalateMessage : undefined;
+        const rawIfElse = item.ifElseConfig;
+        const validOperators: IfElseOperator[] = [
+          'equals',
+          'not_equals',
+          'contains',
+          'not_contains',
+          'starts_with',
+          'is_empty',
+          'is_not_empty',
+        ];
+        const ifElseConfig: IfElseConfig | undefined =
+          rawIfElse && typeof rawIfElse === 'object'
+            ? {
+                logicalOperator: rawIfElse.logicalOperator === 'or' ? 'or' : 'and',
+                conditions: Array.isArray(rawIfElse.conditions)
+                  ? rawIfElse.conditions
+                      .filter((c: any) => c && typeof c === 'object' && typeof c.variable === 'string')
+                      .map((c: any): IfElseCondition => ({
+                        variable: c.variable.trim(),
+                        operator: validOperators.includes(c.operator) ? c.operator : 'contains',
+                        ...(typeof c.value === 'string' ? { value: c.value } : {}),
+                      }))
+                  : [],
+                ...(typeof rawIfElse.trueTargetId === 'string' && rawIfElse.trueTargetId.trim()
+                  ? { trueTargetId: rawIfElse.trueTargetId.trim() }
+                  : {}),
+                ...(typeof rawIfElse.falseTargetId === 'string' && rawIfElse.falseTargetId.trim()
+                  ? { falseTargetId: rawIfElse.falseTargetId.trim() }
+                  : {}),
+              }
+            : undefined;
         const priority = Number.isFinite(item.priority) ? item.priority : index + 1;
 
         return {
@@ -432,6 +552,7 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
           ...(replyMessages && replyMessages.length ? { replyMessages } : {}),
           promptOverride,
           escalateMessage,
+          ...(ifElseConfig ? { ifElseConfig } : {}),
           priority,
           ...(item.fromInput === true ? { fromInput: true } : {}),
           ...(item.fromInput === true && item.fromRouter === true ? { fromRouter: true } : {}),

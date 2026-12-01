@@ -36,6 +36,9 @@ import type {
   AutoLearningSettings,
   CanvasNodePosition,
   ClassifierConfig,
+  IfElseCondition,
+  IfElseConfig,
+  IfElseOperator,
   OrchestraEdgeSteps,
   OrchestraSettings,
   OrchestraWorkflowDetails,
@@ -130,6 +133,15 @@ const actionDetails = {
     fieldLabel: '',
     icon: BookOpen,
     style: 'bg-emerald-50 text-emerald-700',
+  },
+  if_else: {
+    label: 'IF',
+    description: 'Rẽ nhánh IF theo điều kiện biến.',
+    keywords: 'if else condition branch',
+    field: null,
+    fieldLabel: '',
+    icon: GitBranch,
+    style: 'bg-cyan-50 text-cyan-700',
   },
 } as const;
 
@@ -414,7 +426,21 @@ export function AiOrchestraPanel({
           disconnected: disconnectedScenarioIds.has(item.id),
           fromInput: item.fromInput,
           fromRouter: !item.fromInput || !!item.fromRouter,
-          trigger: inlineIds.has(item.id) ? undefined : triggerLabels[item.triggerType],
+          trigger:
+            inlineIds.has(item.id) || item.actionType === 'if_else'
+              ? undefined
+              : triggerLabels[item.triggerType],
+          ...(item.actionType === 'if_else'
+            ? {
+                isIfNode: true,
+                trueTargetId: item.ifElseConfig?.trueTargetId
+                  ? scenarioNodeId(item.ifElseConfig.trueTargetId)
+                  : undefined,
+                falseTargetId: item.ifElseConfig?.falseTargetId
+                  ? scenarioNodeId(item.ifElseConfig.falseTargetId)
+                  : undefined,
+              }
+            : {}),
         };
       },
     ),
@@ -426,18 +452,22 @@ export function AiOrchestraPanel({
     next: ScenarioFlow[],
     nextPositions = canvasPositions,
     nextEdgeSteps = edgeSteps,
+    nextDisconnected = disconnected,
   ) {
     const routes = resolveOrchestraEdgeSteps(nextEdgeSteps, next);
+    const nextDisconnectedIds = new Set(nextDisconnected?.scenarioIds);
+    const scenarioIds = next.filter(({ id }) => nextDisconnectedIds.has(id)).map(({ id }) => id);
+    const inputDisconnected = nextDisconnected?.input ?? false;
     setDraft({
       ...current,
       autoLearning,
       scenarios: next,
       canvasPositions: nextPositions,
       edgeSteps: routes.length ? routes : undefined,
-      disconnected: disconnected && {
-        ...disconnected,
-        scenarioIds: next.filter(({ id }) => disconnectedScenarioIds.has(id)).map(({ id }) => id),
-      },
+      disconnected:
+        inputDisconnected || scenarioIds.length
+          ? { input: inputDisconnected, scenarioIds }
+          : undefined,
     });
     setRun(null);
   }
@@ -478,6 +508,33 @@ export function AiOrchestraPanel({
       disconnected: input || scenarioIds.length ? { input, scenarioIds } : undefined,
     });
     setRun(null);
+  }
+
+  function updateIfBranch(
+    ifNodeId: string,
+    branch: 'true' | 'false',
+    targetNodeId?: string,
+  ) {
+    const ifScenario = scenarios.find(({ id }) => scenarioNodeId(id) === ifNodeId);
+    if (!ifScenario) return;
+    const targetScenario = targetNodeId
+      ? scenarios.find(({ id }) => scenarioNodeId(id) === targetNodeId)
+      : undefined;
+    const baseConfig: IfElseConfig = ifScenario.ifElseConfig ?? {
+      logicalOperator: 'and',
+      conditions: [{ variable: '', operator: 'contains', value: '' }],
+    };
+    const nextConfig: IfElseConfig = {
+      ...baseConfig,
+      ...(branch === 'true'
+        ? { trueTargetId: targetScenario?.id }
+        : { falseTargetId: targetScenario?.id }),
+    };
+    updateScenarios(
+      scenarios.map((item) =>
+        item.id === ifScenario.id ? { ...item, ifElseConfig: nextConfig } : item,
+      ),
+    );
   }
 
   function openNode(id: string, locate = false) {
@@ -597,12 +654,14 @@ export function AiOrchestraPanel({
       label,
       fromInput,
       insertion,
+      ifBranch,
     }: {
       source?: ScenarioFlow;
       position?: CanvasNodePosition;
       label?: string;
       fromInput?: boolean;
       insertion?: OrchestraEdgeInsertion;
+      ifBranch?: { ifNodeId: string; branch: 'true' | 'false' };
     } = {},
   ) {
     if (!editable) return;
@@ -625,6 +684,14 @@ export function AiOrchestraPanel({
           triggerType: 'keyword',
           triggers: [],
           actionType,
+          ...(actionType === 'if_else'
+            ? {
+                ifElseConfig: {
+                  logicalOperator: 'and' as const,
+                  conditions: [{ variable: '', operator: 'contains' as const, value: '' }],
+                },
+              }
+            : {}),
           ...(fromInput ? { fromInput: true } : {}),
         };
     const nodeId = scenarioNodeId(id);
@@ -658,7 +725,30 @@ export function AiOrchestraPanel({
     const nextPositions = nodePosition
       ? { ...canvasPositions, [nodeId]: nodePosition }
       : canvasPositions;
-    updateScenarios([...scenarios, next], nextPositions, routes);
+    const nextDisconnected =
+      !edgeInsertion && !fromInput && !source
+        ? {
+            input: disconnected?.input ?? false,
+            scenarioIds: [...disconnectedScenarioIds, id],
+          }
+        : disconnected;
+    const updatedScenarios = ifBranch
+      ? scenarios.map((item) => {
+          if (scenarioNodeId(item.id) !== ifBranch.ifNodeId) return item;
+          const baseConfig: IfElseConfig = item.ifElseConfig ?? {
+            logicalOperator: 'and',
+            conditions: [{ variable: 'sys.query', operator: 'contains', value: '' }],
+          };
+          return {
+            ...item,
+            ifElseConfig: {
+              ...baseConfig,
+              ...(ifBranch.branch === 'true' ? { trueTargetId: id } : { falseTargetId: id }),
+            },
+          };
+        })
+      : scenarios;
+    updateScenarios([...updatedScenarios, next], nextPositions, routes, nextDisconnected);
     setPlacement(null);
     openNode(nodeId, !position);
   }
@@ -931,6 +1021,7 @@ export function AiOrchestraPanel({
           focusRequest={focusRequest}
           runPath={runPath}
           edgeSteps={edgeSteps}
+          onIfBranchChange={editable ? updateIfBranch : undefined}
           onSelect={(id, reason) => {
             if (reason === 'click') {
               openNode(id);
@@ -953,7 +1044,7 @@ export function AiOrchestraPanel({
           onConnectionChange={editable ? updateConnection : undefined}
           renderConnectionAdd={
             editable
-              ? (position, fromInput, close) => (
+              ? (position, fromInput, close, ifBranch) => (
                   <AiOrchestraAddNode
                     autoOpen
                     classifierPresent={!classifierRemoved}
@@ -963,7 +1054,12 @@ export function AiOrchestraPanel({
                     onLocateClassifier={() => locateClassifier(fromInput)}
                     onPick={(option) => {
                       if (position)
-                        addScenario(option.type, { position, label: option.label, fromInput });
+                        addScenario(option.type, {
+                          position,
+                          label: option.label,
+                          fromInput,
+                          ifBranch,
+                        });
                       else startPlacement(option, fromInput);
                     }}
                   />
@@ -1100,17 +1196,6 @@ export function AiOrchestraPanel({
               className="flex h-[100dvh] w-full flex-col overflow-hidden bg-white shadow-2xl sm:h-[min(46rem,calc(100dvh-3rem))] sm:w-[min(74rem,calc(100vw-3rem))] sm:rounded-2xl sm:border sm:border-slate-200"
             >
               <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-4">
-                {selectedId !== routerId && (
-                  <button
-                    type="button"
-                    className={iconButton}
-                    title="Về điều phối kịch bản"
-                    aria-label="Về điều phối kịch bản"
-                    onClick={() => openNode(defaultNodeId)}
-                  >
-                    <ArrowLeft className="size-4" />
-                  </button>
-                )}
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span
                     className={`grid size-8 shrink-0 place-items-center rounded-lg ${selectedNode.iconClass}`}
@@ -1156,16 +1241,6 @@ export function AiOrchestraPanel({
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label="Chạy thử"
-                    title="Chạy thử"
-                    className={primary}
-                    onClick={() => openPreview(selectedId === routerId ? 'classifier' : 'workflow')}
-                  >
-                    <Play className="size-3.5" />
-                    <span className="hidden sm:inline">Chạy thử</span>
-                  </button>
                   {editable && scenario && (
                     <>
                       <button
@@ -1221,10 +1296,19 @@ export function AiOrchestraPanel({
 
                 {/* CENTER: SETTINGS */}
                 <div className="flex min-h-0 min-w-0 flex-col bg-white">
-                  <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-4 py-2.5">
-                    <span className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+                  <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-4 py-2">
+                    <span className="border-b-2 border-indigo-600 pb-0.5 text-[11px] font-semibold tracking-wide text-slate-900 uppercase">
                       Parameters
                     </span>
+                    <button
+                      type="button"
+                      aria-label="Chạy thử"
+                      title="Chạy thử"
+                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 text-[11px] font-semibold !text-white text-white shadow-xs transition hover:bg-indigo-700"
+                      onClick={() => openPreview(selectedId === routerId ? 'classifier' : 'workflow')}
+                    >
+                      <Play className="size-3" /> Chạy thử
+                    </button>
                   </div>
                   <div ref={inspectorBody} className="min-h-0 flex-1 overflow-y-auto p-4">
                     {scenario ? (
@@ -1264,12 +1348,7 @@ export function AiOrchestraPanel({
                           resetViewport((version) => version + 1);
                         }}
                       />
-                    ) : (
-                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600">
-                        Node khởi đầu nhận tin nhắn khách hàng và truyền các biến hệ thống ở cột{' '}
-                        <strong className="font-semibold text-slate-800">Input</strong> sang các nhánh xử lý phía sau.
-                      </div>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 
@@ -1470,6 +1549,16 @@ export function AiOrchestraPanel({
   );
 }
 
+const ifElseOperators: { value: IfElseOperator; label: string; needsValue: boolean }[] = [
+  { value: 'contains', label: 'Chứa', needsValue: true },
+  { value: 'not_contains', label: 'Không chứa', needsValue: true },
+  { value: 'equals', label: 'Bằng', needsValue: true },
+  { value: 'not_equals', label: 'Khác', needsValue: true },
+  { value: 'starts_with', label: 'Bắt đầu bằng', needsValue: true },
+  { value: 'is_empty', label: 'Rỗng', needsValue: false },
+  { value: 'is_not_empty', label: 'Không rỗng', needsValue: false },
+];
+
 function ScenarioEditor({
   scenario,
   inline,
@@ -1554,27 +1643,29 @@ function ScenarioEditor({
                 }}
               />
             </label>
-            <label className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
-              Điều kiện kích hoạt
-              <select
-                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13px] font-normal text-slate-800 normal-case outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-                value={scenario.triggerType}
-                onChange={(event) =>
-                  onChange({
-                    triggerType: event.target.value as ScenarioTriggerType,
-                  })
-                }
-              >
-                {Object.entries(triggerLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {scenario.actionType !== 'if_else' && (
+              <label className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+                Điều kiện kích hoạt
+                <select
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13px] font-normal text-slate-800 normal-case outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
+                  value={scenario.triggerType}
+                  onChange={(event) =>
+                    onChange({
+                      triggerType: event.target.value as ScenarioTriggerType,
+                    })
+                  }
+                >
+                  {Object.entries(triggerLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
         )}
-        {!inline && scenario.triggerType !== 'fallback' && (
+        {!inline && scenario.actionType !== 'if_else' && scenario.triggerType !== 'fallback' && (
           <div className="space-y-2">
             {scenario.triggers.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
@@ -1640,24 +1731,13 @@ function ScenarioEditor({
             )}
           </div>
         )}
-        <div className="space-y-1.5 border-t border-slate-100 pt-3">
-          <label className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
-            Hành động
-            <select
-              data-orchestra-action
-              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13px] font-normal text-slate-800 normal-case outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-50"
-              value={scenario.actionType}
-              onChange={(event) => onChange({ actionType: event.target.value as ScenarioActionType })}
-            >
-              {Object.entries(actionDetails).map(([value, item]) => (
-                <option key={value} value={value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        {scenario.actionType === 'reply_template' ? (
+        {scenario.actionType === 'if_else' ? (
+          <IfElseEditor
+            config={scenario.ifElseConfig}
+            editable={editable}
+            onChange={(ifElseConfig) => onChange({ ifElseConfig })}
+          />
+        ) : scenario.actionType === 'reply_template' ? (
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-slate-700">
@@ -1786,6 +1866,167 @@ function ScenarioEditor({
   );
 }
 
+function IfElseEditor({
+  config,
+  editable,
+  onChange,
+}: {
+  config?: IfElseConfig;
+  editable: boolean;
+  onChange: (next: IfElseConfig) => void;
+}) {
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const current: IfElseConfig = config ?? {
+    logicalOperator: 'and',
+    conditions: [{ variable: '', operator: 'contains', value: '' }],
+  };
+  const conditions = current.conditions.length
+    ? current.conditions
+    : [{ variable: '', operator: 'contains' as const, value: '' }];
+
+  function updateCondition(index: number, patch: Partial<IfElseCondition>) {
+    onChange({
+      ...current,
+      conditions: conditions.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+    });
+  }
+
+  function handleVariableDrop(index: number, event: React.DragEvent<HTMLElement>) {
+    if (!editable) return;
+    event.preventDefault();
+    setDragOverIndex(null);
+    const raw =
+      event.dataTransfer.getData('application/x-orchestra-var') ||
+      event.dataTransfer.getData('text/plain');
+    const variable = raw.replace(/^\{\{\s*|\s*\}\}$/g, '').trim();
+    if (variable) updateCondition(index, { variable });
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="border-b border-slate-200/80 pb-1.5">
+        <span className="text-xs font-semibold text-slate-700">Conditions</span>
+      </div>
+
+      <div className="space-y-2.5">
+        {conditions.map((cond, index) => {
+          const opMeta = ifElseOperators.find((op) => op.value === cond.operator);
+          return (
+            <div key={index} className="space-y-2.5">
+              <div className="flex items-start gap-1.5">
+                <div className="min-w-0 flex-1 overflow-hidden rounded-lg border border-slate-200 bg-white divide-y divide-slate-200 focus-within:border-indigo-500">
+                  <div className="flex divide-x divide-slate-200">
+                    <div
+                      onDragOver={(event) => {
+                        if (!editable) return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'copy';
+                        if (dragOverIndex !== index) setDragOverIndex(index);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverIndex === index) setDragOverIndex(null);
+                      }}
+                      onDrop={(event) => handleVariableDrop(index, event)}
+                      className={`flex min-w-0 flex-1 items-center transition ${
+                        dragOverIndex === index ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-400' : ''
+                      }`}
+                    >
+                      <input
+                        type="text"
+                        aria-label={`Biến điều kiện ${index + 1}`}
+                        placeholder="Kéo biến từ Input…"
+                        className="min-w-0 flex-1 bg-transparent px-2.5 py-1.5 font-mono text-xs text-slate-800 outline-none placeholder:font-sans placeholder:text-slate-400"
+                        value={cond.variable}
+                        onChange={(event) => updateCondition(index, { variable: event.target.value })}
+                      />
+                    </div>
+                    <select
+                      aria-label={`Toán tử điều kiện ${index + 1}`}
+                      className="shrink-0 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none"
+                      value={cond.operator}
+                      onChange={(event) =>
+                        updateCondition(index, { operator: event.target.value as IfElseOperator })
+                      }
+                    >
+                      {ifElseOperators.map((op) => (
+                        <option key={op.value} value={op.value}>
+                          {op.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {opMeta?.needsValue !== false && (
+                    <input
+                      type="text"
+                      aria-label={`Giá trị so sánh ${index + 1}`}
+                      placeholder="value"
+                      className="w-full bg-transparent px-2.5 py-1.5 text-xs text-slate-800 outline-none placeholder:text-slate-400"
+                      value={cond.value ?? ''}
+                      onChange={(event) => updateCondition(index, { value: event.target.value })}
+                    />
+                  )}
+                </div>
+                {editable && conditions.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Xóa điều kiện ${index + 1}`}
+                    title="Xóa điều kiện"
+                    onClick={() =>
+                      onChange({
+                        ...current,
+                        conditions: conditions.filter((_, i) => i !== index),
+                      })
+                    }
+                    className="mt-1 grid size-6 shrink-0 place-items-center rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
+              {index === 0 && conditions.length > 1 && (
+                <div>
+                  <select
+                    aria-label="Toán tử kết hợp"
+                    className="h-7 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 shadow-2xs outline-none focus:border-indigo-500"
+                    value={current.logicalOperator}
+                    onChange={(event) =>
+                      onChange({
+                        ...current,
+                        logicalOperator: event.target.value === 'or' ? 'or' : 'and',
+                      })
+                    }
+                  >
+                    <option value="and">AND</option>
+                    <option value="or">OR</option>
+                  </select>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {editable && (
+        <button
+          type="button"
+          onClick={() =>
+            onChange({
+              ...current,
+              conditions: [
+                ...conditions,
+                { variable: '', operator: 'contains', value: '' },
+              ],
+            })
+          }
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50"
+        >
+          <Plus className="size-3.5" /> Thêm điều kiện
+        </button>
+      )}
+    </div>
+  );
+}
+
 interface PreviewChatItem {
   id: string;
   role: 'customer' | 'bot';
@@ -1904,6 +2145,23 @@ function OrchestraPreview({
           time: now,
           messages: items,
           matchedName: matched.name || 'Kịch bản chưa đặt tên',
+          matchedId: matched.id,
+          actionLabel,
+        },
+      ]);
+      return;
+    }
+
+    if (matched.actionType === 'if_else') {
+      setChat((prev) => [
+        ...prev,
+        userMsg,
+        {
+          id: botId,
+          role: 'bot',
+          time: now,
+          messages: [{ text: 'Điều kiện IF đã chạy nhưng chưa chọn nhánh đích.' }],
+          matchedName: matched.name || 'IF',
           matchedId: matched.id,
           actionLabel,
         },
@@ -2123,11 +2381,24 @@ function OrchestraPreview({
   );
 }
 
-const inputVariableOptions = [
-  { value: 'sys.query', label: 'sys.query · Tin nhắn khách hàng' },
-  { value: 'sys.intent', label: 'sys.intent · Nhãn ý định' },
-  { value: 'sys.is_first_message', label: 'sys.is_first_message · Tin nhắn đầu tiên' },
-];
+const systemVariables = [
+  { name: 'sys.query', type: 'String', desc: 'Nội dung tin nhắn khách hàng' },
+  { name: 'sys.intent', type: 'String', desc: 'Nhãn ý định (nếu có)' },
+  { name: 'sys.is_first_message', type: 'Boolean', desc: 'Tin nhắn đầu tiên' },
+  { name: 'sys.brand', type: 'String', desc: 'Tên thương hiệu / WABA' },
+  { name: 'sys.waba_phone_id', type: 'String', desc: 'ID số điện thoại WABA' },
+] as const;
+
+const userVariables = [
+  { name: 'user.id', type: 'String', desc: 'ID khách hàng (nếu có)' },
+  { name: 'user.name', type: 'String', desc: 'Tên khách hàng' },
+  { name: 'user.phone', type: 'String', desc: 'Số điện thoại khách hàng' },
+] as const;
+
+const inputVariableOptions = [...systemVariables, ...userVariables].map(({ name, desc }) => ({
+  value: name,
+  label: `${name} · ${desc}`,
+}));
 
 function QuestionClassifierEditor({
   config,
@@ -2446,10 +2717,15 @@ function QuestionClassifierEditor({
   );
 }
 
-const systemVariables = [
-  { name: 'sys.query', type: 'String', desc: 'Nội dung tin nhắn khách hàng' },
-  { name: 'sys.intent', type: 'String', desc: 'Nhãn ý định (nếu có)' },
-  { name: 'sys.is_first_message', type: 'Boolean', desc: 'Tin nhắn đầu tiên' },
+const variableGroups = [
+  {
+    title: 'System Variables',
+    items: systemVariables,
+  },
+  {
+    title: 'User Variables',
+    items: userVariables,
+  },
 ] as const;
 
 function NodeInputPane({ run }: { run: OrchestraRun | null }) {
@@ -2466,27 +2742,34 @@ function NodeInputPane({ run }: { run: OrchestraRun | null }) {
         </div>
       )}
 
-      <div className="space-y-2">
-        <span className="block text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-          System Variables
-        </span>
-        <div className="space-y-1.5">
-          {systemVariables.map((variable) => (
-            <div
-              key={variable.name}
-              className="rounded-lg border border-slate-200/80 bg-white px-3 py-2 text-xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <code className="font-semibold text-slate-800">{variable.name}</code>
-                <span className="rounded bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
+      {variableGroups.map((group) => (
+        <details key={group.title} open className="group space-y-1.5">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase select-none">
+            <ChevronRight className="size-3.5 text-slate-400 transition group-open:rotate-90" />
+            {group.title}
+          </summary>
+          <div className="space-y-1.5 pl-1">
+            {group.items.map((variable) => (
+              <div
+                key={variable.name}
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.setData('application/x-orchestra-var', variable.name);
+                  event.dataTransfer.setData('text/plain', variable.name);
+                  event.dataTransfer.effectAllowed = 'copy';
+                }}
+                title={`${variable.desc} (kéo sang điều kiện)`}
+                className="flex cursor-grab items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-xs transition hover:border-indigo-300 hover:bg-indigo-50/40 active:cursor-grabbing"
+              >
+                <code className="truncate font-semibold text-slate-800">{variable.name}</code>
+                <span className="shrink-0 rounded bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
                   {variable.type}
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] text-slate-500">{variable.desc}</p>
-            </div>
-          ))}
-        </div>
-      </div>
+            ))}
+          </div>
+        </details>
+      ))}
     </div>
   );
 }

@@ -11,7 +11,9 @@ vi.mock('./metaApiClient', () => ({
 }));
 
 import { prisma } from '../lib/prisma';
-import { CatalogAccessError, fetchMetaCatalogProducts } from './metaCatalogService';
+import {
+  CatalogAccessError, fetchMetaCatalogProducts, findWhatsAppCartCatalogProducts,
+} from './metaCatalogService';
 
 const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
 
@@ -20,6 +22,53 @@ beforeEach(() => {
   vi.mocked(prisma.whatsAppConnection.findUnique).mockResolvedValue({
     wabaId: '200', metaCatalogId: '222',
   } as never);
+});
+
+describe('WhatsApp cart catalog products', () => {
+  it('resolves the cart retailer ID on later pages and shares concurrent catalog reads', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      const { pathname, searchParams } = new URL(url);
+      if (!pathname.endsWith('/products')) return json({ id: '777', name: 'Cart catalog' });
+      if (!searchParams.has('after')) {
+        return json({
+          data: [{ id: '100', retailer_id: 'other', name: 'Other' }],
+          paging: { next: 'https://graph.facebook.com/next', cursors: { after: 'page-2' } },
+        });
+      }
+      return json({ data: [{
+        id: '101', retailer_id: '3vg94tl0zb', name: 'Tablet Rawatan Parut Actiscar',
+        image_url: 'https://example.com/actiscar.jpg',
+      }] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [products, otherProducts] = await Promise.all([
+      findWhatsAppCartCatalogProducts('777', ['3vg94tl0zb', 'missing']),
+      findWhatsAppCartCatalogProducts('777', ['other']),
+    ]);
+
+    expect(products).toEqual([{
+      retailerId: '3vg94tl0zb', name: 'Tablet Rawatan Parut Actiscar',
+      imageUrl: 'https://example.com/actiscar.jpg',
+    }]);
+    expect(otherProducts.map((product) => product.retailerId)).toEqual(['other']);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('can retry a failed lookup without affecting other catalogs with the same retailer ID', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      const { pathname } = new URL(url);
+      const catalogId = pathname.split('/')[2];
+      if (!pathname.endsWith('/products')) return json({ id: catalogId });
+      return json({ data: [{ retailer_id: 'shared', name: `Product in ${catalogId}` }] });
+    });
+    fetchMock.mockRejectedValueOnce(new Error('Meta unavailable'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(findWhatsAppCartCatalogProducts('888', ['shared'])).rejects.toThrow('Meta unavailable');
+    await expect(findWhatsAppCartCatalogProducts('888', ['shared'])).resolves.toMatchObject([{ name: 'Product in 888' }]);
+    await expect(findWhatsAppCartCatalogProducts('999', ['shared'])).resolves.toMatchObject([{ name: 'Product in 999' }]);
+  });
 });
 
 afterEach(() => vi.unstubAllGlobals());

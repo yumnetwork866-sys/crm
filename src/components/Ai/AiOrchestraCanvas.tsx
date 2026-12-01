@@ -5,7 +5,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   ReactNode,
 } from 'react';
-import { Check, Focus, Hand, Maximize2, MousePointer2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, Focus, Hand, Maximize2, MousePointer2, Plus, ZoomIn, ZoomOut } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
   orchestraRouterNodeId as routerId,
@@ -34,6 +34,9 @@ export interface OrchestraNode {
   fromRouter?: boolean;
   inline?: boolean;
   trigger?: string;
+  isIfNode?: boolean;
+  trueTargetId?: string;
+  falseTargetId?: string;
 }
 
 export const orchestraNodeWidth = 224;
@@ -64,6 +67,7 @@ type ConnectionPort = {
   key: string;
   id: string;
   sourceId?: string;
+  ifBranch?: 'true' | 'false';
   side: 'from' | 'to';
   position: CanvasNodePosition;
   connected: boolean;
@@ -73,6 +77,9 @@ type ConnectionPort = {
 type ConnectionDrop =
   | { kind: 'connect'; targetId: string; sourceId: string }
   | { kind: 'disconnect'; targetId: string; sourceId: string }
+  | { kind: 'connect-if'; sourceId: string; branch: 'true' | 'false'; targetId: string }
+  | { kind: 'disconnect-if'; sourceId: string; branch: 'true' | 'false' }
+  | { kind: 'add-if'; sourceId: string; branch: 'true' | 'false' }
   | { kind: 'add'; sourceId: string };
 
 export interface OrchestraEdgeInsertion {
@@ -103,6 +110,7 @@ export function AiOrchestraCanvas({
   addControl,
   renderEdgeAdd,
   onConnectionChange,
+  onIfBranchChange,
   renderConnectionAdd,
   renderNodeMenu,
   placement,
@@ -119,10 +127,16 @@ export function AiOrchestraCanvas({
   addControl?: ReactNode;
   renderEdgeAdd?: (label: string, insertion: OrchestraEdgeInsertion) => ReactNode;
   onConnectionChange?: (targetId: string, connected: boolean, fromInput?: boolean) => void;
+  onIfBranchChange?: (
+    ifNodeId: string,
+    branch: 'true' | 'false',
+    targetNodeId?: string,
+  ) => void;
   renderConnectionAdd?: (
     position: CanvasNodePosition | undefined,
     fromInput: boolean,
     close: () => void,
+    ifBranch?: { ifNodeId: string; branch: 'true' | 'false' },
   ) => ReactNode;
   renderNodeMenu: (node: OrchestraNode, scale: number) => ReactNode;
   placement: { label: string; icon: LucideIcon; style: string } | null;
@@ -152,6 +166,7 @@ export function AiOrchestraCanvas({
     anchor: CanvasNodePosition;
     position?: CanvasNodePosition;
     fromInput: boolean;
+    ifBranch?: { ifNodeId: string; branch: 'true' | 'false' };
   } | null>(null);
 
   useLayoutEffect(() => {
@@ -367,7 +382,17 @@ export function AiOrchestraCanvas({
   }
 
   function openConnectionPicker(port: ConnectionPort, anchor: CanvasNodePosition) {
-    if (renderConnectionAdd) setConnectionAdd({ anchor, fromInput: port.id === entry.id });
+    if (!renderConnectionAdd) return;
+    setConnectionAdd({
+      anchor,
+      fromInput: port.id === entry.id,
+      ...(port.ifBranch
+        ? {
+            ifBranch: { ifNodeId: port.id, branch: port.ifBranch },
+            position: { x: port.position.x + 88, y: port.position.y - orchestraNodeHeight / 2 },
+          }
+        : {}),
+    });
   }
 
   function connectionDrop(
@@ -381,6 +406,12 @@ export function AiOrchestraCanvas({
     if (id && destination.side !== port.side) {
       const sourceId = port.side === 'from' ? port.id : id;
       const targetId = port.side === 'to' ? port.id : id;
+      if (port.ifBranch && port.side === 'from') {
+        if (targetId !== sourceId && targetId !== entry.id && targetId !== routerId) {
+          return { kind: 'connect-if', sourceId, branch: port.ifBranch, targetId };
+        }
+        return undefined;
+      }
       if (
         (port.side === 'from' || !port.connected) &&
         (targetId !== routerId || sourceId === entry.id) &&
@@ -393,8 +424,14 @@ export function AiOrchestraCanvas({
       element === container.current ||
       element?.matches('[data-orchestra-background], path[data-orchestra-edge-hover]')
     ) {
-      if (port.side === 'from') return { kind: 'add', sourceId: port.id };
-      if (port.connected && port.sourceId) {
+      if (port.side === 'from') {
+        if (port.ifBranch) return { kind: 'add-if', sourceId: port.id, branch: port.ifBranch };
+        return { kind: 'add', sourceId: port.id };
+      }
+      if (port.side === 'to' && port.connected && port.sourceId) {
+        if (port.ifBranch) {
+          return { kind: 'disconnect-if', sourceId: port.sourceId, branch: port.ifBranch };
+        }
         return { kind: 'disconnect', targetId: port.id, sourceId: port.sourceId };
       }
     }
@@ -496,13 +533,20 @@ export function AiOrchestraCanvas({
         onConnectionChange?.(drop.targetId, true, drop.sourceId === entry.id);
       } else if (drop?.kind === 'disconnect') {
         onConnectionChange?.(drop.targetId, false, drop.sourceId === entry.id);
-      } else if (drop?.kind === 'add' && renderConnectionAdd) {
+      } else if (drop?.kind === 'connect-if') {
+        onIfBranchChange?.(drop.sourceId, drop.branch, drop.targetId);
+      } else if (drop?.kind === 'disconnect-if') {
+        onIfBranchChange?.(drop.sourceId, drop.branch, undefined);
+      } else if ((drop?.kind === 'add' || drop?.kind === 'add-if') && renderConnectionAdd) {
         const anchor = pointInCanvas(event);
         const position = orchestraCanvasPosition(active.view, anchor);
         setConnectionAdd({
           anchor,
           position: { ...position, y: position.y - orchestraNodeHeight / 2 },
           fromInput: drop.sourceId === entry.id,
+          ...(drop.kind === 'add-if'
+            ? { ifBranch: { ifNodeId: drop.sourceId, branch: drop.branch } }
+            : {}),
         });
       }
     } else {
@@ -575,19 +619,65 @@ export function AiOrchestraCanvas({
   const routedEdges = router
     ? routedBranches.map((node, index) => makeEdge(router, node, branchPort(index)))
     : [];
+  const ifEdges: Array<ReturnType<typeof makeEdge> & { ifBranch: 'true' | 'false' }> = [];
+  const ifFromPorts: ConnectionPort[] = [];
+  for (const node of visibleNodes) {
+    if (!node.isIfNode) continue;
+    const branchesSpec: Array<{ branch: 'true' | 'false'; targetId?: string; index: number }> = [
+      { branch: 'true', targetId: node.trueTargetId, index: 0 },
+      { branch: 'false', targetId: node.falseTargetId, index: 1 },
+    ];
+    for (const spec of branchesSpec) {
+      const target = spec.targetId
+        ? visibleNodes.find((item) => item.id === spec.targetId)
+        : undefined;
+      const portY = orchestraNodeHeight * (spec.index === 0 ? 0.34 : 0.66);
+      const portPos = {
+        x: node.position.x + nodeWidth,
+        y: node.position.y + portY,
+      };
+      ifFromPorts.push({
+        key: `${node.id}:if:${spec.branch}`,
+        id: node.id,
+        ifBranch: spec.branch,
+        side: 'from',
+        name: `${node.title} (${spec.branch})`,
+        connected: Boolean(target),
+        position: portPos,
+      });
+      if (target) {
+        const edge = makeEdge(node, target, portY, { from: portPos });
+        ifEdges.push({
+          ...edge,
+          key: `${node.id}:${spec.branch}:${target.id}`,
+          connected: true,
+          ifBranch: spec.branch,
+        });
+      }
+    }
+  }
+  const ifTargetByNodeId = new Map(ifEdges.map((edge) => [edge.id, edge]));
   const edges = [
     ...(router ? [makeEdge(entry, router), ...routedEdges] : []),
     ...branches.filter((node) => node.fromInput).map((node) => makeEdge(entry, node)),
+    ...ifEdges,
   ];
-  const ports: ConnectionPort[] = edges.map((edge) => ({
-    key: edge.key,
-    id: edge.id,
-    sourceId: edge.sourceId,
-    side: 'to',
-    name: edge.name,
-    connected: edge.connected,
-    position: edge.to,
-  }));
+  const ports: ConnectionPort[] = edges
+    .filter((edge) => {
+      if ('ifBranch' in edge) return true;
+      return !ifTargetByNodeId.has(edge.id) || edge.connected;
+    })
+    .map((edge) => ({
+      key: edge.key,
+      id: edge.id,
+      sourceId: edge.sourceId,
+      ...('ifBranch' in edge ? { ifBranch: edge.ifBranch as 'true' | 'false' } : {}),
+      side: 'to',
+      name: edge.name,
+      connected: edge.connected,
+      position: edge.to,
+    }));
+  ports.push(...ifFromPorts);
   ports.push({
     key: entry.id,
     id: entry.id,
@@ -885,12 +975,12 @@ export function AiOrchestraCanvas({
                           );
                         })}
                       </span>
-                    ) : (
+                    ) : !node.isIfNode ? (
                       <span className="w-full truncate rounded-md bg-slate-50 px-2 py-1.5 text-[11px] text-slate-600">
                         {node.disabled ? 'Đã tắt · ' : node.trigger ? `${node.trigger} · ` : ''}
                         {node.detail}
                       </span>
-                    )}
+                    ) : null}
                   </>
                 )}
               </button>
@@ -943,14 +1033,55 @@ export function AiOrchestraCanvas({
           );
         })}
 
+      {showNodeControls &&
+        renderConnectionAdd &&
+        ifFromPorts
+          .filter((port) => !port.connected && port.ifBranch)
+          .map((port) => {
+            const branch = port.ifBranch!;
+            const stubLeft = view.x + (port.position.x + 7) * view.scale;
+            const stubTop = view.y + port.position.y * view.scale;
+            return (
+              <div
+                key={`stub:${port.key}`}
+                className="pointer-events-none absolute z-10 flex -translate-y-1/2 items-center"
+                style={{ left: stubLeft, top: stubTop }}
+              >
+                <div className="relative flex h-0.5 w-14 items-center justify-center bg-[#c2c7d4]">
+                  <span className="bg-[#f6f7fb] px-1 text-[11px] font-medium leading-none text-slate-500">
+                    {branch}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Thêm node cho nhánh ${branch}`}
+                  title={`Thêm node cho nhánh ${branch}`}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() =>
+                    openConnectionPicker(port, {
+                      x: stubLeft + 70,
+                      y: stubTop,
+                    })
+                  }
+                  className="pointer-events-auto grid size-6 shrink-0 place-items-center rounded-md border border-slate-300/90 bg-white text-slate-600 shadow-2xs transition hover:border-indigo-400 hover:text-indigo-600"
+                >
+                  <Plus className="size-3.5" />
+                </button>
+              </div>
+            );
+          })}
+
       {connectionAdd && renderConnectionAdd && (
         <div
           className="pointer-events-none absolute z-20 [&>[popover]]:pointer-events-auto"
           style={{ left: connectionAdd.anchor.x, top: connectionAdd.anchor.y }}
           onPointerDown={(event) => event.stopPropagation()}
         >
-          {renderConnectionAdd(connectionAdd.position, connectionAdd.fromInput, () =>
-            setConnectionAdd(null),
+          {renderConnectionAdd(
+            connectionAdd.position,
+            connectionAdd.fromInput,
+            () => setConnectionAdd(null),
+            connectionAdd.ifBranch,
           )}
         </div>
       )}

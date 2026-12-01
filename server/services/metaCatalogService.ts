@@ -73,6 +73,13 @@ export interface MetaCatalogProductsPage {
   };
 }
 
+type CatalogProductDetails = Pick<MetaCatalogProduct, 'retailerId' | 'name' | 'imageUrl'>;
+
+const cartCatalogCache = new Map<string, {
+  expiresAt: number;
+  products: Promise<Map<string, CatalogProductDetails>>;
+}>();
+
 function normalizeCatalogId(catalogId: string): string {
   const normalizedId = catalogId.trim();
   if (!/^\d+$/.test(normalizedId)) {
@@ -101,7 +108,7 @@ async function fetchCatalogInfo(catalogId: string, token: string): Promise<MetaC
  */
 export async function fetchMetaCatalogProducts(
   catalogId: string,
-  options: { limit?: number; after?: string } = {},
+  options: { limit?: number; after?: string; signal?: AbortSignal } = {},
   phoneNumberId?: string,
 ): Promise<MetaCatalogProductsPage> {
   const setting = await getIntegrationSetting();
@@ -149,9 +156,11 @@ export async function fetchMetaCatalogProducts(
   const [catalogResponse, productsResponse] = await Promise.all([
     fetch(
       `${GRAPH_BASE_URL}/${normalizedCatalogId}?fields=id,name,vertical,product_count,feed_count`,
-      { headers },
+      { headers, signal: options.signal },
     ),
-    fetch(`${GRAPH_BASE_URL}/${normalizedCatalogId}/products?${query.toString()}`, { headers }),
+    fetch(`${GRAPH_BASE_URL}/${normalizedCatalogId}/products?${query.toString()}`, {
+      headers, signal: options.signal,
+    }),
   ]);
 
   const catalogData: any = await catalogResponse.json().catch(() => ({}));
@@ -204,6 +213,52 @@ export async function fetchMetaCatalogProducts(
       hasNextPage: Boolean(productsData?.paging?.next),
     },
   };
+}
+
+async function loadCartCatalog(catalogId: string) {
+  const products = new Map<string, CatalogProductDetails>();
+  const cursors = new Set<string>();
+  const signal = AbortSignal.timeout(8_000);
+  let after: string | undefined;
+  do {
+    const page = await fetchMetaCatalogProducts(catalogId, { limit: 100, after, signal });
+    for (const { retailerId, name, imageUrl } of page.products) {
+      products.set(retailerId, { retailerId, name, imageUrl });
+    }
+    if (!page.paging.hasNextPage) break;
+    if (!page.paging.after || cursors.has(page.paging.after)) {
+      throw new Error('Meta Catalog trả về phân trang không hợp lệ.');
+    }
+    after = page.paging.after;
+    cursors.add(after);
+  } while (after);
+  return products;
+}
+
+export async function findWhatsAppCartCatalogProducts(catalogId: string, retailerIds: string[]) {
+  const id = normalizeCatalogId(catalogId);
+  const now = Date.now();
+  let entry = cartCatalogCache.get(id);
+  if (!entry || entry.expiresAt <= now) {
+    for (const [key, cached] of cartCatalogCache) {
+      if (cached.expiresAt <= now) cartCatalogCache.delete(key);
+    }
+    if (cartCatalogCache.size >= 32) {
+      const oldest = cartCatalogCache.keys().next().value;
+      if (oldest) cartCatalogCache.delete(oldest);
+    }
+    const products = loadCartCatalog(id).catch((error: unknown) => {
+      if (cartCatalogCache.get(id)?.products === products) cartCatalogCache.delete(id);
+      throw error;
+    });
+    entry = { expiresAt: now + 60_000, products };
+    cartCatalogCache.set(id, entry);
+  }
+  const products = await entry.products;
+  return retailerIds.flatMap((retailerId) => {
+    const product = products.get(retailerId);
+    return product ? [product] : [];
+  });
 }
 
 /**

@@ -10,12 +10,23 @@ import { realtimeHub } from '../services/realtimeHub';
 import { getPhoneLookupVariants, normalizePhoneE164 } from '../utils/phone';
 import { parseWhatsAppOrder } from '../utils/whatsappOrder';
 import { createLogger } from '../lib/logger';
+import { findWhatsAppCartCatalogProducts } from '../services/metaCatalogService';
 
 const log = createLogger('orders');
 
 const router = Router();
 
 router.use(authenticateToken);
+
+async function resolveWhatsAppCartProducts(catalogId: string, retailerIds: string[]) {
+  try {
+    const productMatches = await findWhatsAppCartCatalogProducts(catalogId, retailerIds);
+    return { productMatches, catalogUnavailable: false };
+  } catch (error) {
+    log.warn({ err: error, catalogId }, 'Không thể lấy sản phẩm giỏ hàng từ Meta Catalog.');
+    return { productMatches: [], catalogUnavailable: true };
+  }
+}
 
 // GET /api/orders - List orders with pagination, status & customer filtering
 router.get('/', requirePermission(Permission.ORDERS_VIEW), async (req: AuthenticatedRequest, res: Response) => {
@@ -111,20 +122,10 @@ router.get('/whatsapp/:messageId', requirePermission(Permission.ORDERS_VIEW), as
   const retailerIds = submittedOrder
     ? [...new Set(submittedOrder.items.map((item) => item.retailerId))]
     : [];
-  const products = retailerIds.length > 0
-    ? await prisma.product.findMany({
-        where: { metaRetailerId: { in: retailerIds } },
-        select: { name: true, image: true, metaRetailerId: true },
-      })
-    : [];
-  return res.json({
-    order,
-    productMatches: products.map((product) => ({
-      retailerId: product.metaRetailerId,
-      name: product.name,
-      imageUrl: product.image,
-    })),
-  });
+  const catalog = submittedOrder
+    ? await resolveWhatsAppCartProducts(submittedOrder.catalogId, retailerIds)
+    : { productMatches: [], catalogUnavailable: false };
+  return res.json({ order, ...catalog });
 });
 
 // POST /api/orders/whatsapp/:messageId - Confirm a submitted WhatsApp cart as a CRM order
@@ -158,10 +159,16 @@ router.post('/whatsapp/:messageId', requirePermission(Permission.ORDERS_MANAGE),
     }
 
     const retailerIds = [...new Set(submittedOrder.items.map((item) => item.retailerId))];
-    const matchedProducts = await prisma.product.findMany({
-      where: { metaRetailerId: { in: retailerIds } },
-      select: { id: true, name: true, metaRetailerId: true },
-    });
+    const [matchedProducts, { productMatches }] = await Promise.all([
+      prisma.product.findMany({
+        where: { metaRetailerId: { in: retailerIds } },
+        select: { id: true, name: true, metaRetailerId: true },
+      }),
+      resolveWhatsAppCartProducts(submittedOrder.catalogId, retailerIds),
+    ]);
+    const catalogProductByRetailerId = new Map(
+      productMatches.map((product) => [product.retailerId, product]),
+    );
     const productByRetailerId = new Map(
       matchedProducts.map((product) => [product.metaRetailerId, product]),
     );
@@ -192,7 +199,8 @@ router.post('/whatsapp/:messageId', requirePermission(Permission.ORDERS_MANAGE),
             const product = productByRetailerId.get(item.retailerId);
             return {
               productId: product?.id || null,
-              productName: product?.name || `Meta SKU: ${item.retailerId}`,
+              productName: catalogProductByRetailerId.get(item.retailerId)?.name
+                || product?.name || `Meta SKU: ${item.retailerId}`,
               quantity: item.quantity,
               price: item.itemPrice,
             };

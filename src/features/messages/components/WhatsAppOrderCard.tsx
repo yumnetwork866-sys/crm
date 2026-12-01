@@ -24,6 +24,12 @@ interface ProductMatch {
   imageUrl?: string | null;
 }
 
+interface WhatsAppOrderDetails {
+  order: CrmOrderSummary | null;
+  productMatches: ProductMatch[];
+  catalogUnavailable: boolean;
+}
+
 const formatMoney = (amount: number, currency: string) => {
   try {
     return new Intl.NumberFormat('vi-VN', {
@@ -50,7 +56,7 @@ export function WhatsAppOrderCard({
   const [actionError, setActionError] = useState('');
   const orderQuery = useQuery({
     queryKey: ['whatsapp-order', messageId],
-    queryFn: () => api.get<{ order: CrmOrderSummary | null; productMatches: ProductMatch[] }>(
+    queryFn: () => api.get<WhatsAppOrderDetails>(
       `/orders/whatsapp/${encodeURIComponent(messageId)}`,
     ),
     retry: false,
@@ -61,9 +67,13 @@ export function WhatsAppOrderCard({
     ),
     onSuccess: (order) => {
       setActionError('');
-      queryClient.setQueryData<{ order: CrmOrderSummary | null; productMatches: ProductMatch[] }>(
+      queryClient.setQueryData<WhatsAppOrderDetails>(
         ['whatsapp-order', messageId],
-        (current) => ({ order, productMatches: current?.productMatches || [] }),
+        (current) => ({
+          order,
+          productMatches: current?.productMatches || [],
+          catalogUnavailable: current?.catalogUnavailable || false,
+        }),
       );
       void queryClient.invalidateQueries({ queryKey: ['orders'] });
       void queryClient.invalidateQueries({ queryKey: ['customers'] });
@@ -75,7 +85,8 @@ export function WhatsAppOrderCard({
   const productByRetailerId = new Map(
     (orderQuery.data?.productMatches || []).map((product) => [product.retailerId, product]),
   );
-  const unmatchedCount = orderQuery.isSuccess
+  const catalogUnavailable = orderQuery.data?.catalogUnavailable;
+  const unmatchedCount = orderQuery.isSuccess && !catalogUnavailable
     ? orderInfo.items.filter((item) => !productByRetailerId.has(item.retailerId)).length
     : 0;
   const total = orderInfo.items.reduce(
@@ -163,10 +174,14 @@ export function WhatsAppOrderCard({
           </div>
 
           <div className="border-t border-slate-200 bg-slate-50 px-3 py-2.5">
-            {unmatchedCount > 0 && (
+            {(catalogUnavailable || unmatchedCount > 0) && (
               <div className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] text-amber-800">
                 <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" />
-                <span>{unmatchedCount} sản phẩm chưa đồng bộ với CRM.</span>
+                <span>
+                  {catalogUnavailable
+                    ? 'Tạm thời không tải được sản phẩm từ Meta Catalog.'
+                    : `Không tìm thấy ${unmatchedCount} sản phẩm trong Meta Catalog.`}
+                </span>
               </div>
             )}
 

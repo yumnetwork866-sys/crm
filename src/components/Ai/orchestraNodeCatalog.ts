@@ -86,7 +86,14 @@ export const orchestraNodeSections: OrchestraNodeSection[] = [
   {
     label: 'Logic',
     options: [
-      { label: 'IF/ELSE', icon: GitBranch, style: logic, keywords: 'điều kiện rẽ nhánh' },
+      {
+        label: 'IF',
+        icon: GitBranch,
+        style: logic,
+        type: 'if_else',
+        description: 'Rẽ nhánh IF theo điều kiện biến.',
+        keywords: 'điều kiện rẽ nhánh if else',
+      },
       { label: 'Human Input', icon: UserRound, style: logic, keywords: 'duyệt thủ công' },
       { label: 'Iteration', icon: Repeat2, style: logic },
       { label: 'Loop', icon: Repeat2, style: logic, keywords: 'vòng lặp' },

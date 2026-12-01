@@ -234,6 +234,62 @@ describe('aiOrchestraSettings', () => {
     expect(matchScenario({ incomingText: '   ' }, exactRule)).toBeNull();
   });
 
+  it('routes if_else nodes to trueTargetId or falseTargetId based on condition', () => {
+    const settings = resolveOrchestraSettings({
+      scenarios: [
+        {
+          id: 'check_vip',
+          name: 'Check VIP',
+          enabled: true,
+          triggerType: 'fallback',
+          triggers: [],
+          actionType: 'if_else',
+          ifElseConfig: {
+            logicalOperator: 'and',
+            conditions: [{ variable: 'user.phone', operator: 'starts_with', value: '090' }],
+            trueTargetId: 'vip_reply',
+            falseTargetId: 'normal_reply',
+          },
+          priority: 1,
+        },
+        {
+          id: 'vip_reply',
+          name: 'VIP Reply',
+          enabled: true,
+          triggerType: 'keyword',
+          triggers: ['__never__'],
+          actionType: 'reply_template',
+          replyTemplate: 'Chào VIP',
+          priority: 2,
+        },
+        {
+          id: 'normal_reply',
+          name: 'Normal Reply',
+          enabled: true,
+          triggerType: 'keyword',
+          triggers: ['__never__'],
+          actionType: 'reply_template',
+          replyTemplate: 'Chào bạn',
+          priority: 3,
+        },
+      ],
+    });
+
+    const vipRoute = previewOrchestraRoute(
+      { incomingText: 'Alo', userPhone: '0901234567' },
+      settings,
+    );
+    expect(vipRoute.matched?.id).toBe('vip_reply');
+    expect(vipRoute.steps.map((s) => s.id)).toEqual(['check_vip']);
+
+    const normalRoute = previewOrchestraRoute(
+      { incomingText: 'Alo', userPhone: '0987654321' },
+      settings,
+    );
+    expect(normalRoute.matched?.id).toBe('normal_reply');
+    expect(normalRoute.steps.map((s) => s.id)).toEqual(['check_vip']);
+  });
+
   it('normalizes nodeTitles for start and classifier nodes', () => {
     const resolved = resolveOrchestraSettings({
       nodeTitles: {
