@@ -24,6 +24,7 @@ const ollamaUrl = (customUrl?: string | null) => getEffectiveOllamaUrl(customUrl
 
 export { retrieveKnowledge } from './knowledgeRetrieval';
 import { retrieveKnowledge, type KnowledgeSource } from './knowledgeRetrieval';
+import { previewOrchestraRoute } from '../../../shared/aiOrchestraSettings';
 
 export function buildAiSystemPrompt(
   {
@@ -198,6 +199,32 @@ export async function generateNativeAi(
       stage = 'generation';
       const generationStarted = Date.now();
       const replyLanguage = operation === 'test' ? input.replyLanguage : undefined;
+      const isFirstMessage = messages.filter((message) => message.sender === 'customer').length <= 1;
+      const orchestraRoute =
+        operation === 'reply'
+          ? previewOrchestraRoute(
+              {
+                incomingText: lastCustomer.content,
+                isFirstMessage,
+                brandName: brand,
+                wabaPhoneId: input.businessPhoneNumberId,
+                userId: input.customerId,
+                userName: input.customerName,
+                userPhone: input.phone,
+              },
+              config.orchestraSettings,
+            )
+          : null;
+      const scenarioGuidance =
+        orchestraRoute?.matched?.actionType === 'prompt_override'
+          ? orchestraRoute.matched.promptOverride?.trim()
+          : undefined;
+      const effectiveConfig = scenarioGuidance
+        ? {
+            ...config,
+            instructions: [config.instructions, scenarioGuidance].filter(Boolean).join('\n'),
+          }
+        : config;
       const modelRequest = {
         model: config.model,
         stream: false,
@@ -207,7 +234,7 @@ export async function generateNativeAi(
         messages: [
           {
             role: 'system',
-            content: buildAiSystemPrompt(config, brand, replyLanguage),
+            content: buildAiSystemPrompt(effectiveConfig, brand, replyLanguage),
           },
           {
             role: 'user',

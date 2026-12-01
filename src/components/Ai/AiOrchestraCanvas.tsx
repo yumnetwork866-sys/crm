@@ -407,7 +407,7 @@ export function AiOrchestraCanvas({
       const sourceId = port.side === 'from' ? port.id : id;
       const targetId = port.side === 'to' ? port.id : id;
       if (port.ifBranch && port.side === 'from') {
-        if (targetId !== sourceId && targetId !== entry.id && targetId !== routerId) {
+        if (targetId !== sourceId && targetId !== entry.id) {
           return { kind: 'connect-if', sourceId, branch: port.ifBranch, targetId };
         }
         return undefined;

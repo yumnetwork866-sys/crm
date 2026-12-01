@@ -322,6 +322,23 @@ export function previewOrchestraRoute(
     if (matched.actionType !== 'if_else') break;
     const passed = evaluateIfElse(matched.ifElseConfig, variables);
     const nextId = passed ? matched.ifElseConfig?.trueTargetId : matched.ifElseConfig?.falseTargetId;
+    if (nextId === orchestraRouterNodeId && !classifierRemoved) {
+      steps.push(matched);
+      follow(orchestraRouterNodeId);
+      const routedNext = matchScenario(
+        input,
+        scenarios.filter(
+          ({ id, fromInput, fromRouter }) =>
+            !stepIds.has(id) &&
+            !disconnectedIds.has(id) &&
+            !visited.has(id) &&
+            (!fromInput || fromRouter),
+        ),
+      );
+      if (!routedNext) break;
+      matched = routedNext;
+      continue;
+    }
     const nextScenario = nextId ? byId.get(nextId) : undefined;
     if (!nextScenario || !nextScenario.enabled || visited.has(nextScenario.id)) break;
     steps.push(matched);

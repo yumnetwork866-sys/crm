@@ -169,9 +169,17 @@ const fieldLabel = 'grid gap-1.5 text-xs font-medium text-slate-700';
 
 type OrchestraRun = ReturnType<typeof previewOrchestraRoute> & {
   input?: {
-    query: string;
-    isFirstMessage: boolean;
-    intent?: string;
+    user: {
+      input: string;
+      is_first_message: boolean;
+      intent?: string;
+      name?: string;
+      phone?: string;
+    };
+    sys: {
+      brand?: string;
+      waba_phone_id?: string;
+    };
   };
 };
 
@@ -434,10 +442,14 @@ export function AiOrchestraPanel({
             ? {
                 isIfNode: true,
                 trueTargetId: item.ifElseConfig?.trueTargetId
-                  ? scenarioNodeId(item.ifElseConfig.trueTargetId)
+                  ? item.ifElseConfig.trueTargetId === routerId
+                    ? routerId
+                    : scenarioNodeId(item.ifElseConfig.trueTargetId)
                   : undefined,
                 falseTargetId: item.ifElseConfig?.falseTargetId
-                  ? scenarioNodeId(item.ifElseConfig.falseTargetId)
+                  ? item.ifElseConfig.falseTargetId === routerId
+                    ? routerId
+                    : scenarioNodeId(item.ifElseConfig.falseTargetId)
                   : undefined,
               }
             : {}),
@@ -517,9 +529,12 @@ export function AiOrchestraPanel({
   ) {
     const ifScenario = scenarios.find(({ id }) => scenarioNodeId(id) === ifNodeId);
     if (!ifScenario) return;
-    const targetScenario = targetNodeId
-      ? scenarios.find(({ id }) => scenarioNodeId(id) === targetNodeId)
-      : undefined;
+    const resolvedTargetId =
+      targetNodeId === routerId
+        ? routerId
+        : targetNodeId
+          ? scenarios.find(({ id }) => scenarioNodeId(id) === targetNodeId)?.id
+          : undefined;
     const baseConfig: IfElseConfig = ifScenario.ifElseConfig ?? {
       logicalOperator: 'and',
       conditions: [{ variable: '', operator: 'equals', value: '' }],
@@ -527,8 +542,8 @@ export function AiOrchestraPanel({
     const nextConfig: IfElseConfig = {
       ...baseConfig,
       ...(branch === 'true'
-        ? { trueTargetId: targetScenario?.id }
-        : { falseTargetId: targetScenario?.id }),
+        ? { trueTargetId: resolvedTargetId }
+        : { falseTargetId: resolvedTargetId }),
     };
     updateScenarios(
       scenarios.map((item) =>
@@ -2115,11 +2130,37 @@ function OrchestraPreview({
 }) {
   const [message, setMessage] = useState('');
   const [intent, setIntent] = useState('');
+  const [selectedWabaPhoneId, setSelectedWabaPhoneId] = useState('');
+  const [testUserName, setTestUserName] = useState('');
+  const [testUserPhone, setTestUserPhone] = useState('');
   const [chat, setChat] = useState<PreviewChatItem[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const isClassifier = scope === 'classifier';
+
+  const phonesQuery = useQuery({
+    queryKey: ['meta', 'business-phones', 'orchestra'],
+    queryFn: async () =>
+      await api.get<{
+        success?: boolean;
+        selectedPhoneNumberId?: string;
+        phoneNumbers?: Array<{
+          id: string;
+          verifiedName?: string;
+          displayPhoneNumber?: string;
+        }>;
+      }>('/meta/business-phones'),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const wabaPhones = phonesQuery.data?.phoneNumbers ?? [];
+  const activeWabaPhone =
+    wabaPhones.find((phone) => phone.id === selectedWabaPhoneId) ??
+    wabaPhones.find((phone) => phone.id === phonesQuery.data?.selectedPhoneNumberId) ??
+    wabaPhones[0];
+  const effectiveWabaPhoneId = activeWabaPhone?.id ?? '';
+  const effectiveBrand = activeWabaPhone?.verifiedName?.trim() || undefined;
 
   useEffect(() => {
     if (!resetVersion) return;
@@ -2137,17 +2178,35 @@ function OrchestraPreview({
     if (!trimmed || isGenerating) return;
     const now = formatPreviewTime();
     const isFirstMessage = !chat.some((item) => item.role === 'customer');
+    const trimmedName = testUserName.trim();
+    const trimmedPhone = testUserPhone.trim();
     const route = previewOrchestraRoute(
-      { incomingText: trimmed, isFirstMessage, intent },
+      {
+        incomingText: trimmed,
+        isFirstMessage,
+        intent,
+        brandName: effectiveBrand,
+        wabaPhoneId: effectiveWabaPhoneId || undefined,
+        userName: trimmedName || undefined,
+        userPhone: trimmedPhone || undefined,
+      },
       settings,
       scope,
     );
     onRun({
       ...route,
       input: {
-        query: trimmed,
-        isFirstMessage,
-        ...(intent.trim() ? { intent: intent.trim() } : {}),
+        user: {
+          input: trimmed,
+          is_first_message: isFirstMessage,
+          ...(intent.trim() ? { intent: intent.trim() } : {}),
+          ...(trimmedName ? { name: trimmedName } : {}),
+          ...(trimmedPhone ? { phone: trimmedPhone } : {}),
+        },
+        sys: {
+          ...(effectiveBrand ? { brand: effectiveBrand } : {}),
+          ...(effectiveWabaPhoneId ? { waba_phone_id: effectiveWabaPhoneId } : {}),
+        },
       },
     });
 
@@ -2390,6 +2449,46 @@ function OrchestraPreview({
         )}
         <div ref={chatEndRef} />
       </div>
+
+      <details className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5 text-[11px]">
+        <summary className="cursor-pointer font-medium text-slate-600 select-none">
+          Ngữ cảnh chạy thử{effectiveWabaPhoneId ? ` · ${activeWabaPhone?.displayPhoneNumber || effectiveWabaPhoneId}` : ''}
+        </summary>
+        <div className="mt-2 space-y-1.5 pb-0.5">
+          {wabaPhones.length > 0 && (
+            <select
+              aria-label="Số WABA chạy thử"
+              className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-indigo-500"
+              value={effectiveWabaPhoneId}
+              onChange={(event) => setSelectedWabaPhoneId(event.target.value)}
+            >
+              {wabaPhones.map((phone) => (
+                <option key={phone.id} value={phone.id}>
+                  {phone.verifiedName || 'WhatsApp'} ({phone.displayPhoneNumber || phone.id})
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="grid grid-cols-2 gap-1.5">
+            <input
+              type="text"
+              aria-label="Tên khách hàng thử"
+              placeholder="user.name"
+              className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-indigo-500"
+              value={testUserName}
+              onChange={(event) => setTestUserName(event.target.value)}
+            />
+            <input
+              type="text"
+              aria-label="SĐT khách hàng thử"
+              placeholder="user.phone"
+              className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-indigo-500"
+              value={testUserPhone}
+              onChange={(event) => setTestUserPhone(event.target.value)}
+            />
+          </div>
+        </div>
+      </details>
 
       <form
         className="flex items-end gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xs transition focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100"
