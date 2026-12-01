@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
-  ArrowUpRight,
   BookOpen,
   Brain,
   Check,
@@ -1344,9 +1343,11 @@ export function AiOrchestraPanel({
                       <QuestionClassifierEditor
                         config={current.classifierConfig}
                         availableModels={availableModels}
-                        classes={ordered}
+                        classes={routedScenarios.filter(
+                          (item) =>
+                            !disconnectedScenarioIds.has(item.id) && item.actionType !== 'if_else',
+                        )}
                         editable={editable}
-                        hasCustomPositions={Object.keys(canvasPositions).length > 0}
                         onChangeConfig={updateClassifierConfig}
                         onUpdateClass={(id, patch) =>
                           updateScenarios(
@@ -1354,14 +1355,7 @@ export function AiOrchestraPanel({
                           )
                         }
                         onDeleteClass={deleteScenario}
-                        onOpenClass={(id) => openNode(scenarioNodeId(id), true)}
                         onAddClass={addClassifierClass}
-                        onResetLayout={() => {
-                          setDraft({ ...current, canvasPositions: {} });
-                          setPlacement(null);
-                          requestFocus(null);
-                          resetViewport((version) => version + 1);
-                        }}
                       />
                     ) : null}
                   </div>
@@ -1881,6 +1875,107 @@ function ScenarioEditor({
   );
 }
 
+function VariableDropInput({
+  value,
+  editable,
+  placeholder = 'value 1',
+  ariaLabel,
+  className = '',
+  onChange,
+}: {
+  value: string;
+  editable: boolean;
+  placeholder?: string;
+  ariaLabel: string;
+  className?: string;
+  onChange: (next: string) => void;
+}) {
+  const [dragOver, setDragOver] = useState(false);
+  const [editing, setEditing] = useState(false);
+
+  function handleDrop(event: React.DragEvent<HTMLElement>) {
+    if (!editable) return;
+    event.preventDefault();
+    setDragOver(false);
+    const raw =
+      event.dataTransfer.getData('application/x-orchestra-var') ||
+      event.dataTransfer.getData('text/plain');
+    const variable = raw.replace(/^\{\{\s*|\s*\}\}$/g, '').trim();
+    if (variable) {
+      setEditing(false);
+      onChange(variable);
+    }
+  }
+
+  return (
+    <div
+      onDragOver={(event) => {
+        if (!editable) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        if (!dragOver) setDragOver(true);
+      }}
+      onDragLeave={() => {
+        if (dragOver) setDragOver(false);
+      }}
+      onDrop={handleDrop}
+      className={`flex min-w-0 flex-1 items-center px-2 py-1 transition ${
+        dragOver ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-400' : ''
+      } ${className}`}
+    >
+      {value.trim() && !editing ? (
+        <span
+          className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+            value.startsWith('user.')
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : value.startsWith('sys.')
+                ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                : 'border-sky-200 bg-sky-50 text-sky-700'
+          }`}
+        >
+          <button
+            type="button"
+            disabled={!editable}
+            onClick={() => setEditing(true)}
+            className="truncate text-left disabled:cursor-default"
+            title="Bấm để sửa hoặc kéo biến khác đè lên"
+          >
+            {value}
+          </button>
+          {editable && (
+            <button
+              type="button"
+              aria-label="Xóa biến"
+              onClick={() => onChange('')}
+              className="shrink-0 rounded p-0.5 opacity-70 hover:bg-black/5 hover:opacity-100"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </span>
+      ) : (
+        <input
+          type="text"
+          autoFocus={editing}
+          aria-label={ariaLabel}
+          placeholder={placeholder}
+          className="min-w-0 flex-1 bg-transparent px-0.5 py-0.5 font-mono text-xs text-slate-800 outline-none placeholder:font-sans placeholder:text-slate-400"
+          value={value}
+          onBlur={() => {
+            if (editing) setEditing(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === 'Escape') {
+              setEditing(false);
+            }
+          }}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )}
+    </div>
+  );
+}
+
 function IfElseEditor({
   config,
   editable,
@@ -1890,8 +1985,6 @@ function IfElseEditor({
   editable: boolean;
   onChange: (next: IfElseConfig) => void;
 }) {
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
-  const [editingVarIndex, setEditingVarIndex] = useState<number | null>(null);
   const current: IfElseConfig = config ?? {
     logicalOperator: 'and',
     conditions: [{ variable: '', operator: 'equals', value: '' }],
@@ -1905,20 +1998,6 @@ function IfElseEditor({
       ...current,
       conditions: conditions.map((item, i) => (i === index ? { ...item, ...patch } : item)),
     });
-  }
-
-  function handleVariableDrop(index: number, event: React.DragEvent<HTMLElement>) {
-    if (!editable) return;
-    event.preventDefault();
-    setDragOverIndex(null);
-    const raw =
-      event.dataTransfer.getData('application/x-orchestra-var') ||
-      event.dataTransfer.getData('text/plain');
-    const variable = raw.replace(/^\{\{\s*|\s*\}\}$/g, '').trim();
-    if (variable) {
-      setEditingVarIndex(null);
-      updateCondition(index, { variable });
-    }
   }
 
   return (
@@ -1935,71 +2014,12 @@ function IfElseEditor({
               <div className="flex items-start gap-1.5">
                 <div className="min-w-0 flex-1 overflow-hidden rounded-lg border border-slate-200 bg-white divide-y divide-slate-200 focus-within:border-indigo-500">
                   <div className="flex divide-x divide-slate-200">
-                    <div
-                      onDragOver={(event) => {
-                        if (!editable) return;
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = 'copy';
-                        if (dragOverIndex !== index) setDragOverIndex(index);
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverIndex === index) setDragOverIndex(null);
-                      }}
-                      onDrop={(event) => handleVariableDrop(index, event)}
-                      className={`flex min-w-0 flex-1 items-center px-2 py-1 transition ${
-                        dragOverIndex === index ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-400' : ''
-                      }`}
-                    >
-                      {cond.variable.trim() && editingVarIndex !== index ? (
-                        <span
-                          className={`inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                            cond.variable.startsWith('user.')
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : cond.variable.startsWith('sys.')
-                                ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                                : 'border-sky-200 bg-sky-50 text-sky-700'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            disabled={!editable}
-                            onClick={() => setEditingVarIndex(index)}
-                            className="truncate text-left disabled:cursor-default"
-                            title="Bấm để sửa hoặc kéo biến khác đè lên"
-                          >
-                            {cond.variable}
-                          </button>
-                          {editable && (
-                            <button
-                              type="button"
-                              aria-label="Xóa biến"
-                              onClick={() => updateCondition(index, { variable: '' })}
-                              className="shrink-0 rounded p-0.5 opacity-70 hover:bg-black/5 hover:opacity-100"
-                            >
-                              <X className="size-3" />
-                            </button>
-                          )}
-                        </span>
-                      ) : (
-                        <input
-                          type="text"
-                          autoFocus={editingVarIndex === index}
-                          aria-label={`Biến điều kiện ${index + 1}`}
-                          placeholder="value 1"
-                          className="min-w-0 flex-1 bg-transparent px-0.5 py-0.5 font-mono text-xs text-slate-800 outline-none placeholder:font-sans placeholder:text-slate-400"
-                          value={cond.variable}
-                          onBlur={() => {
-                            if (editingVarIndex === index) setEditingVarIndex(null);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === 'Escape') {
-                              setEditingVarIndex(null);
-                            }
-                          }}
-                          onChange={(event) => updateCondition(index, { variable: event.target.value })}
-                        />
-                      )}
-                    </div>
+                    <VariableDropInput
+                      value={cond.variable}
+                      editable={editable}
+                      ariaLabel={`Biến điều kiện ${index + 1}`}
+                      onChange={(variable) => updateCondition(index, { variable })}
+                    />
                     <select
                       aria-label={`Toán tử điều kiện ${index + 1}`}
                       className="shrink-0 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none"
@@ -2539,40 +2559,25 @@ const userVariables = [
   { name: 'user.phone', type: 'String', desc: 'Số điện thoại khách hàng' },
 ] as const;
 
-const inputVariableOptions = [...systemVariables, ...userVariables].map(({ name, desc }) => ({
-  value: name,
-  label: `${name} · ${desc}`,
-}));
-
 function QuestionClassifierEditor({
   config,
   availableModels,
   classes,
   editable,
-  hasCustomPositions,
   onChangeConfig,
   onUpdateClass,
   onDeleteClass,
-  onOpenClass,
   onAddClass,
-  onResetLayout,
 }: {
   config?: ClassifierConfig;
   availableModels: string[];
   classes: ScenarioFlow[];
   editable: boolean;
-  hasCustomPositions: boolean;
   onChangeConfig: (patch: Partial<ClassifierConfig>) => void;
   onUpdateClass: (id: string, patch: Partial<ScenarioFlow>) => void;
   onDeleteClass: (item: ScenarioFlow) => void;
-  onOpenClass: (id: string) => void;
   onAddClass: () => void;
-  onResetLayout: () => void;
 }) {
-  const [advancedOpen, setAdvancedOpen] = useState(
-    Boolean(config?.instruction || config?.memoryEnabled || config?.visionEnabled),
-  );
-  const [outputOpen, setOutputOpen] = useState(true);
   const [editingClassId, setEditingClassId] = useState<string | null>(null);
   const [classNameDraft, setClassNameDraft] = useState('');
   const selectedModel = config?.model ?? '';
@@ -2595,18 +2600,14 @@ function QuestionClassifierEditor({
           <label className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
             Input Variables <span className="text-rose-500">*</span>
           </label>
-          <select
-            aria-label="Query Variable"
-            className={input}
+          <VariableDropInput
             value={config?.inputVariable ?? 'user.input'}
-            onChange={(event) => onChangeConfig({ inputVariable: event.target.value })}
-          >
-            {inputVariableOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            editable={editable}
+            placeholder="Kéo biến từ Input…"
+            ariaLabel="Query Variable"
+            className="min-h-9 rounded-lg border border-slate-200 bg-white py-1.5"
+            onChange={(inputVariable) => onChangeConfig({ inputVariable })}
+          />
         </div>
 
         <div className="space-y-1.5">
@@ -2721,142 +2722,7 @@ function QuestionClassifierEditor({
             </div>
           )}
         </div>
-
-        <div className="border-t border-slate-100 pt-3">
-          <button
-            type="button"
-            onClick={() => setAdvancedOpen((open) => !open)}
-            className="flex w-full items-center justify-between text-left text-[11px] font-semibold tracking-wide text-slate-600 uppercase"
-          >
-            <span>Advanced Setting</span>
-            {advancedOpen ? (
-              <ChevronDown className="size-3.5 text-slate-500" />
-            ) : (
-              <ChevronRight className="size-3.5 text-slate-500" />
-            )}
-          </button>
-          {advancedOpen && (
-            <div className="mt-2.5 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-              <label className={fieldLabel}>
-                Instruction
-                <textarea
-                  className={input}
-                  rows={3}
-                  placeholder="Nhập chỉ dẫn bổ sung để phân loại câu hỏi chính xác hơn…"
-                  value={config?.instruction ?? ''}
-                  onChange={(event) => onChangeConfig({ instruction: event.target.value })}
-                />
-              </label>
-              <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(config?.memoryEnabled)}
-                    onChange={(event) =>
-                      onChangeConfig({
-                        memoryEnabled: event.target.checked,
-                        memoryWindow: event.target.checked ? (config?.memoryWindow ?? 50) : undefined,
-                      })
-                    }
-                  />
-                  Memory
-                </label>
-                {config?.memoryEnabled && (
-                  <label className="flex items-center gap-1.5 text-xs text-slate-600">
-                    Window
-                    <input
-                      type="number"
-                      min={1}
-                      max={200}
-                      className="w-16 rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800"
-                      value={config?.memoryWindow ?? 50}
-                      onChange={(event) => {
-                        const value = event.target.valueAsNumber;
-                        if (Number.isFinite(value)) onChangeConfig({ memoryWindow: value });
-                      }}
-                    />
-                  </label>
-                )}
-              </div>
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={Boolean(config?.visionEnabled)}
-                  onChange={(event) => onChangeConfig({ visionEnabled: event.target.checked })}
-                />
-                Vision
-              </label>
-            </div>
-          )}
-        </div>
       </fieldset>
-
-      <div className="border-t border-slate-100 pt-3">
-        <button
-          type="button"
-          onClick={() => setOutputOpen((open) => !open)}
-          className="flex w-full items-center justify-between text-left text-[11px] font-semibold tracking-wide text-slate-600 uppercase"
-        >
-          <span>Output Variable</span>
-          {outputOpen ? (
-            <ChevronDown className="size-3.5 text-slate-500" />
-          ) : (
-            <ChevronRight className="size-3.5 text-slate-500" />
-          )}
-        </button>
-        {outputOpen && (
-          <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-            <div className="flex items-center gap-2">
-              <code className="font-semibold text-slate-800">class_name</code>
-              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
-                String
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Tên nhánh phân loại khớp với tin nhắn đầu vào.
-            </p>
-          </div>
-        )}
-      </div>
-
-      <div className="space-y-2 border-t border-slate-100 pt-3">
-        <span className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
-          Next Step
-        </span>
-        {classes.length > 0 ? (
-          <div className="space-y-1.5">
-            {classes.map((item, index) => {
-              const action = actionDetails[item.actionType];
-              const Icon = action.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onOpenClass(item.id)}
-                  className="flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left text-xs hover:border-indigo-300 hover:bg-slate-50"
-                >
-                  <span
-                    className={`grid size-5 shrink-0 place-items-center rounded ${action.style}`}
-                  >
-                    <Icon aria-hidden="true" data-colored="true" className="size-3 stroke-white!" />
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-medium text-slate-800">
-                    Class {index + 1} → {item.name || 'Kịch bản chưa đặt tên'}
-                  </span>
-                  <ArrowUpRight className="size-3.5 shrink-0 text-slate-400" />
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="text-xs text-slate-500">Chưa có node bước tiếp theo.</p>
-        )}
-        {editable && hasCustomPositions && (
-          <button type="button" className={button} onClick={onResetLayout}>
-            Sắp xếp lại sơ đồ
-          </button>
-        )}
-      </div>
     </div>
   );
 }
