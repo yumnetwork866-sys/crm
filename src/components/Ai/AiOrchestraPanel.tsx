@@ -1498,19 +1498,8 @@ function ScenarioEditor({
   return (
     <div className="space-y-4">
       <fieldset disabled={!editable} className="space-y-4">
-        <div>
-          <textarea
-            aria-label="Mô tả node"
-            className="w-full resize-none rounded-lg border border-transparent bg-slate-50/80 px-2.5 py-2 text-xs leading-5 text-slate-700 outline-none transition placeholder:text-slate-400 hover:bg-slate-100/70 focus:border-indigo-400 focus:bg-white"
-            rows={2}
-            placeholder="Thêm mô tả cho node này…"
-            value={scenario.description}
-            onChange={(event) => onChange({ description: event.target.value })}
-          />
-        </div>
-
         {!inline && (
-          <div className="space-y-3 border-t border-slate-100 pt-3">
+          <div className="space-y-3">
             <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
               <span>Độ ưu tiên</span>
               <input
@@ -1600,10 +1589,12 @@ function ScenarioEditor({
                 />
                 <button
                   type="submit"
-                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-200/80 disabled:opacity-45"
+                  aria-label="Thêm"
+                  title="Thêm"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45"
                   disabled={!normalized || scenario.triggers.includes(normalized)}
                 >
-                  Thêm
+                  <Plus className="size-4" />
                 </button>
               </form>
             )}
