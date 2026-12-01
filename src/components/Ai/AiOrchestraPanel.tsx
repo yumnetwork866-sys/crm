@@ -184,7 +184,6 @@ export function AiOrchestraPanel({
   const [activeId, selectNode] = useState(routerId);
   const [layoutVersion, resetViewport] = useState(0);
   const [panel, setPanel] = useState<'settings' | 'preview'>('settings');
-  const [inspectorTab, setInspectorTab] = useState<'settings' | 'lastRun'>('settings');
   const [previewScope, setPreviewScope] = useState<'workflow' | 'classifier'>('workflow');
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [actionFocusRequest, requestActionFocus] = useState(0);
@@ -296,10 +295,6 @@ export function AiOrchestraPanel({
   useEffect(() => {
     setEditingTitle(false);
   }, [activeId, panel, inspectorOpen]);
-
-  useEffect(() => {
-    setInspectorTab('settings');
-  }, [activeId]);
 
   useEffect(() => {
     if (!inspectorOpen) return;
@@ -901,7 +896,7 @@ export function AiOrchestraPanel({
 
       <div
         ref={workspace}
-        className={`relative flex min-h-0 flex-1 bg-[#f6f7fb] ${inspectorOpen ? 'lg:pr-[24rem]' : ''}`}
+        className={`relative flex min-h-0 flex-1 bg-[#f6f7fb] ${inspectorOpen && panel === 'preview' ? 'lg:pr-[24rem]' : ''}`}
         onKeyDown={(event) => {
           if (event.defaultPrevented) return;
           if (event.target instanceof Element && event.target.closest('[popover]')) return;
@@ -1011,158 +1006,63 @@ export function AiOrchestraPanel({
           }
         />
 
+        {/* Preview Drawer (right side) */}
         <aside
-          ref={inspectorDrawer}
-          id={inspectorId}
-          aria-label={panel === 'settings' ? 'Cấu hình Orchestra' : 'Chạy thử Orchestra'}
-          className={`absolute inset-y-2 right-2 z-30 w-[min(23rem,calc(100%_-_1rem))] min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl motion-safe:duration-200 ${inspectorOpen ? 'visible translate-x-0 opacity-100 motion-safe:transition-[opacity,translate]' : 'invisible pointer-events-none translate-x-3 opacity-0 motion-safe:transition-[opacity,translate,visibility]'} flex`}
-          inert={!inspectorOpen}
-          aria-hidden={!inspectorOpen}
+          ref={panel === 'preview' ? inspectorDrawer : undefined}
+          id={panel === 'preview' ? inspectorId : undefined}
+          aria-label="Chạy thử Orchestra"
+          className={`absolute inset-y-2 right-2 z-30 w-[min(23rem,calc(100%_-_1rem))] min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl motion-safe:duration-200 ${inspectorOpen && panel === 'preview' ? 'visible translate-x-0 opacity-100 motion-safe:transition-[opacity,translate]' : 'invisible pointer-events-none translate-x-3 opacity-0 motion-safe:transition-[opacity,translate,visibility]'} flex`}
+          inert={!(inspectorOpen && panel === 'preview')}
+          aria-hidden={!(inspectorOpen && panel === 'preview')}
         >
           <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2">
-            {(panel === 'preview' || selectedId !== routerId) && (
-              <button
-                type="button"
-                className={iconButton}
-                title={panel === 'preview' ? 'Về bảng cấu hình' : 'Về điều phối kịch bản'}
-                aria-label={panel === 'preview' ? 'Về bảng cấu hình' : 'Về điều phối kịch bản'}
-                onClick={() => openNode(panel === 'preview' ? selectedId : defaultNodeId)}
-              >
-                <ArrowLeft className="size-4" />
-              </button>
-            )}
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              {panel === 'preview' ? (
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700">
-                  <Play className="size-4" />
-                </span>
-              ) : (
-                <span
-                  className={`grid size-8 shrink-0 place-items-center rounded-lg ${selectedNode.iconClass}`}
-                >
-                  <selectedNode.icon
-                    aria-hidden="true"
-                    data-colored="true"
-                    className="size-4 stroke-white!"
-                  />
-                </span>
-              )}
-              {panel === 'settings' && editable && editingTitle ? (
-                <input
-                  autoFocus
-                  value={titleDraft}
-                  aria-label="Tên node"
-                  onChange={(event) => setTitleDraft(event.target.value)}
-                  onBlur={commitTitle}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      commitTitle();
-                    } else if (event.key === 'Escape') {
-                      event.preventDefault();
-                      setEditingTitle(false);
-                    }
-                  }}
-                  className="min-w-0 flex-1 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-sm font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-100"
-                />
-              ) : (
-                <h3
-                  ref={inspectorHeading}
-                  tabIndex={-1}
-                  onDoubleClick={() => {
-                    if (panel !== 'settings' || !editable) return;
-                    setTitleDraft(selectedNode.title);
-                    setEditingTitle(true);
-                  }}
-                  className={`truncate text-sm font-semibold text-slate-900 outline-none ${panel === 'settings' && editable ? 'cursor-text' : ''}`}
-                  title={
-                    panel === 'settings'
-                      ? editable
-                        ? `${selectedNode.title} (nhấn đúp để đổi tên)`
-                        : selectedNode.title
-                      : undefined
-                  }
-                >
-                  {panel === 'settings'
-                    ? selectedNode.title
-                    : previewScope === 'classifier'
-                      ? 'Preview · Classifier'
-                      : 'Preview'}
-                </h3>
-              )}
-            </div>
-            {panel === 'settings' && editable && scenario && (
-              <div className="flex shrink-0 items-center gap-0.5">
-                <button
-                  type="button"
-                  className={iconButton}
-                  aria-label="Nhân bản"
-                  title="Nhân bản"
-                  onClick={() => addScenario(scenario.actionType, { source: scenario })}
-                >
-                  <Copy className="size-4" />
-                </button>
-                <button
-                  type="button"
-                  className={`${iconButton} hover:bg-rose-50 hover:text-rose-600`}
-                  aria-label="Xóa"
-                  title="Xóa"
-                  onClick={() => deleteScenario(scenario)}
-                >
-                  <Trash2 className="size-4" />
-                </button>
-              </div>
-            )}
-            {panel === 'preview' && (
-              <button
-                type="button"
-                className={iconButton}
-                aria-label="Làm mới hội thoại"
-                title="Làm mới"
-                onClick={() => {
-                  setPreviewVersion((version) => version + 1);
-                  setRun(null);
-                }}
-              >
-                <RotateCcw className="size-4" />
-              </button>
-            )}
             <button
               type="button"
               className={iconButton}
-              aria-label="Đóng bảng cấu hình"
-              title="Đóng bảng cấu hình"
+              title="Về bảng cấu hình"
+              aria-label="Về bảng cấu hình"
+              onClick={() => openNode(selectedId)}
+            >
+              <ArrowLeft className="size-4" />
+            </button>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700">
+                <Play className="size-4" />
+              </span>
+              <h3
+                ref={panel === 'preview' ? inspectorHeading : undefined}
+                tabIndex={-1}
+                className="truncate text-sm font-semibold text-slate-900 outline-none"
+              >
+                {previewScope === 'classifier' ? 'Preview · Classifier' : 'Preview'}
+              </h3>
+            </div>
+            <button
+              type="button"
+              className={iconButton}
+              aria-label="Làm mới hội thoại"
+              title="Làm mới"
+              onClick={() => {
+                setPreviewVersion((version) => version + 1);
+                setRun(null);
+              }}
+            >
+              <RotateCcw className="size-4" />
+            </button>
+            <button
+              type="button"
+              className={iconButton}
+              aria-label="Đóng bảng chạy thử"
+              title="Đóng bảng chạy thử"
               onClick={closeInspector}
             >
               <X className="size-4" />
             </button>
           </div>
-          {panel === 'settings' && (
-            <div role="tablist" aria-label="Cấu hình node" className="flex border-b border-slate-200 px-4">
-              {(
-                [
-                  { id: 'settings', label: 'SETTINGS' },
-                  { id: 'lastRun', label: 'LAST RUN' },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={inspectorTab === item.id}
-                  onClick={() => setInspectorTab(item.id)}
-                  className={`relative mr-4 py-2.5 text-[11px] font-semibold tracking-wide transition focus-visible:outline-2 focus-visible:outline-indigo-600 ${
-                    inspectorTab === item.id
-                      ? 'text-slate-900 after:absolute after:right-0 after:bottom-0 after:left-0 after:h-0.5 after:bg-indigo-600'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
-          <div ref={inspectorBody} className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div
+            ref={panel === 'preview' ? inspectorBody : undefined}
+            className="min-h-0 flex-1 overflow-y-auto p-4"
+          >
             <OrchestraPreview
               hidden={panel !== 'preview'}
               scope={previewScope}
@@ -1185,85 +1085,225 @@ export function AiOrchestraPanel({
                 }
               }}
             />
-            {panel === 'settings' &&
-              (inspectorTab === 'lastRun' ? (
-                <NodeLastRunView
-                  run={run}
-                  isClassifier={selectedId === routerId}
-                  onPreview={() => openPreview(selectedId === routerId ? 'classifier' : 'workflow')}
-                  onOpenScenario={(id) => openNode(scenarioNodeId(id), true)}
-                />
-              ) : scenario ? (
-                <ScenarioEditor
-                  key={scenario.id}
-                  scenario={scenario}
-                  inline={inlineIds.has(scenario.id)}
-                  editable={editable}
-                  onChange={(patch) =>
-                    updateScenarios(
-                      scenarios.map((item) =>
-                        item.id === scenario.id ? { ...item, ...patch } : item,
-                      ),
-                    )
-                  }
-                />
-              ) : selectedId === routerId ? (
-                <QuestionClassifierEditor
-                  config={current.classifierConfig}
-                  availableModels={availableModels}
-                  classes={ordered}
-                  editable={editable}
-                  hasCustomPositions={Object.keys(canvasPositions).length > 0}
-                  onChangeConfig={updateClassifierConfig}
-                  onUpdateClass={(id, patch) =>
-                    updateScenarios(
-                      scenarios.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-                    )
-                  }
-                  onDeleteClass={deleteScenario}
-                  onOpenClass={(id) => openNode(scenarioNodeId(id), true)}
-                  onAddClass={addClassifierClass}
-                  onResetLayout={() => {
-                    setDraft({ ...current, canvasPositions: {} });
-                    setPlacement(null);
-                    requestFocus(null);
-                    resetViewport((version) => version + 1);
-                  }}
-                />
-              ) : (
-                <div className="space-y-4">
-                  <p className="text-xs leading-5 text-slate-600">
-                    Điểm bắt đầu của workflow. Cung cấp nội dung tin nhắn khách hàng và các biến hệ thống cho các node phía sau.
-                  </p>
-                  <div className="space-y-2 border-t border-slate-100 pt-3">
-                    <span className="block text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
-                      System Variables
-                    </span>
-                    <div className="space-y-1.5">
-                      {[
-                        { name: 'sys.query', type: 'String', desc: 'Nội dung tin nhắn khách hàng' },
-                        { name: 'sys.intent', type: 'String', desc: 'Nhãn ý định (nếu có)' },
-                        { name: 'sys.is_first_message', type: 'Boolean', desc: 'Tin nhắn đầu tiên' },
-                      ].map((variable) => (
-                        <div
-                          key={variable.name}
-                          className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <code className="font-semibold text-slate-800">{variable.name}</code>
-                            <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
-                              {variable.type}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-slate-500">{variable.desc}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ))}
           </div>
         </aside>
+
+        {/* n8n-style Node Settings Popup (Input Left | Settings Center | Output Right) */}
+        {inspectorOpen && panel === 'settings' && (
+          <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-0 backdrop-blur-[1px] sm:p-6">
+            <section
+              ref={inspectorDrawer}
+              id={inspectorId}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Cấu hình ${selectedNode.title}`}
+              className="flex h-[100dvh] w-full flex-col overflow-hidden bg-white shadow-2xl sm:h-[min(46rem,calc(100dvh-3rem))] sm:w-[min(74rem,calc(100vw-3rem))] sm:rounded-2xl sm:border sm:border-slate-200"
+            >
+              <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-4">
+                {selectedId !== routerId && (
+                  <button
+                    type="button"
+                    className={iconButton}
+                    title="Về điều phối kịch bản"
+                    aria-label="Về điều phối kịch bản"
+                    onClick={() => openNode(defaultNodeId)}
+                  >
+                    <ArrowLeft className="size-4" />
+                  </button>
+                )}
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    className={`grid size-8 shrink-0 place-items-center rounded-lg ${selectedNode.iconClass}`}
+                  >
+                    <selectedNode.icon
+                      aria-hidden="true"
+                      data-colored="true"
+                      className="size-4 stroke-white!"
+                    />
+                  </span>
+                  {editable && editingTitle ? (
+                    <input
+                      autoFocus
+                      value={titleDraft}
+                      aria-label="Tên node"
+                      onChange={(event) => setTitleDraft(event.target.value)}
+                      onBlur={commitTitle}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          commitTitle();
+                        } else if (event.key === 'Escape') {
+                          event.preventDefault();
+                          setEditingTitle(false);
+                        }
+                      }}
+                      className="min-w-0 flex-1 rounded border border-indigo-400 bg-white px-2 py-0.5 text-sm font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-100"
+                    />
+                  ) : (
+                    <h3
+                      ref={inspectorHeading}
+                      tabIndex={-1}
+                      onDoubleClick={() => {
+                        if (!editable) return;
+                        setTitleDraft(selectedNode.title);
+                        setEditingTitle(true);
+                      }}
+                      className={`truncate text-sm font-semibold text-slate-900 outline-none ${editable ? 'cursor-text' : ''}`}
+                      title={editable ? `${selectedNode.title} (nhấn đúp để đổi tên)` : selectedNode.title}
+                    >
+                      {selectedNode.title}
+                    </h3>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Chạy thử"
+                    title="Chạy thử"
+                    className={primary}
+                    onClick={() => openPreview(selectedId === routerId ? 'classifier' : 'workflow')}
+                  >
+                    <Play className="size-3.5" />
+                    <span className="hidden sm:inline">Chạy thử</span>
+                  </button>
+                  {editable && scenario && (
+                    <>
+                      <button
+                        type="button"
+                        className={iconButton}
+                        aria-label="Nhân bản"
+                        title="Nhân bản"
+                        onClick={() => addScenario(scenario.actionType, { source: scenario })}
+                      >
+                        <Copy className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        className={`${iconButton} hover:bg-rose-50 hover:text-rose-600`}
+                        aria-label="Xóa"
+                        title="Xóa"
+                        onClick={() => deleteScenario(scenario)}
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className={iconButton}
+                    aria-label="Đóng bảng cấu hình"
+                    title="Đóng bảng cấu hình"
+                    onClick={closeInspector}
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* 3-Column n8n Layout (always 3 columns, horizontal scroll on narrow screens) */}
+              <div className="grid min-h-0 flex-1 grid-cols-[minmax(14rem,0.95fr)_minmax(20rem,1.45fr)_minmax(15rem,1fr)] overflow-x-auto overflow-y-hidden">
+                {/* LEFT: INPUT */}
+                <div className="flex min-h-0 min-w-0 flex-col border-r border-slate-200 bg-slate-50/60">
+                  <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-4 py-2.5">
+                    <span className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+                      Input
+                    </span>
+                    {run?.input && (
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                        LAST RUN
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                    <NodeInputPane run={run} />
+                  </div>
+                </div>
+
+                {/* CENTER: SETTINGS */}
+                <div className="flex min-h-0 min-w-0 flex-col bg-white">
+                  <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-4 py-2.5">
+                    <span className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+                      Parameters
+                    </span>
+                  </div>
+                  <div ref={inspectorBody} className="min-h-0 flex-1 overflow-y-auto p-4">
+                    {scenario ? (
+                      <ScenarioEditor
+                        key={scenario.id}
+                        scenario={scenario}
+                        inline={inlineIds.has(scenario.id)}
+                        editable={editable}
+                        onChange={(patch) =>
+                          updateScenarios(
+                            scenarios.map((item) =>
+                              item.id === scenario.id ? { ...item, ...patch } : item,
+                            ),
+                          )
+                        }
+                      />
+                    ) : selectedId === routerId ? (
+                      <QuestionClassifierEditor
+                        config={current.classifierConfig}
+                        availableModels={availableModels}
+                        classes={ordered}
+                        editable={editable}
+                        hasCustomPositions={Object.keys(canvasPositions).length > 0}
+                        onChangeConfig={updateClassifierConfig}
+                        onUpdateClass={(id, patch) =>
+                          updateScenarios(
+                            scenarios.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+                          )
+                        }
+                        onDeleteClass={deleteScenario}
+                        onOpenClass={(id) => openNode(scenarioNodeId(id), true)}
+                        onAddClass={addClassifierClass}
+                        onResetLayout={() => {
+                          setDraft({ ...current, canvasPositions: {} });
+                          setPlacement(null);
+                          requestFocus(null);
+                          resetViewport((version) => version + 1);
+                        }}
+                      />
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600">
+                        Node khởi đầu nhận tin nhắn khách hàng và truyền các biến hệ thống ở cột{' '}
+                        <strong className="font-semibold text-slate-800">Input</strong> sang các nhánh xử lý phía sau.
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* RIGHT: OUTPUT */}
+                <div className="flex min-h-0 min-w-0 flex-col border-l border-slate-200 bg-slate-50/60">
+                  <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 px-4 py-2.5">
+                    <span className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+                      Output
+                    </span>
+                    {run && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          run.matched
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {run.matched ? 'SUCCEEDED' : 'NO MATCH'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                    <NodeLastRunView
+                      run={run}
+                      isClassifier={selectedId === routerId}
+                      onPreview={() => openPreview(selectedId === routerId ? 'classifier' : 'workflow')}
+                      onOpenScenario={(id) => openNode(scenarioNodeId(id), true)}
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
       </div>
 
       <dialog
@@ -2406,6 +2446,51 @@ function QuestionClassifierEditor({
   );
 }
 
+const systemVariables = [
+  { name: 'sys.query', type: 'String', desc: 'Nội dung tin nhắn khách hàng' },
+  { name: 'sys.intent', type: 'String', desc: 'Nhãn ý định (nếu có)' },
+  { name: 'sys.is_first_message', type: 'Boolean', desc: 'Tin nhắn đầu tiên' },
+] as const;
+
+function NodeInputPane({ run }: { run: OrchestraRun | null }) {
+  return (
+    <div className="space-y-4 text-xs">
+      {run?.input && (
+        <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3">
+          <span className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+            Dữ liệu đầu vào
+          </span>
+          <pre className="overflow-x-auto rounded-lg bg-slate-900 p-2.5 text-[11px] leading-relaxed text-slate-100">
+            {JSON.stringify(run.input, null, 2)}
+          </pre>
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <span className="block text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+          System Variables
+        </span>
+        <div className="space-y-1.5">
+          {systemVariables.map((variable) => (
+            <div
+              key={variable.name}
+              className="rounded-lg border border-slate-200/80 bg-white px-3 py-2 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <code className="font-semibold text-slate-800">{variable.name}</code>
+                <span className="rounded bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
+                  {variable.type}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-500">{variable.desc}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function NodeLastRunView({
   run,
   isClassifier,
@@ -2417,42 +2502,15 @@ function NodeLastRunView({
   onPreview: () => void;
   onOpenScenario: (id: string) => void;
 }) {
-  if (!run) {
-    return (
-      <div className="space-y-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center">
-        <p className="text-xs text-slate-600">Chưa có dữ liệu chạy thử gần nhất cho node này.</p>
-        <button type="button" className={primary} onClick={onPreview}>
-          <Play className="size-3.5" /> Chạy thử ngay
-        </button>
-      </div>
-    );
-  }
+  if (!run) return null;
 
   return (
     <div className="space-y-3 text-xs">
-      <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-        <span className="font-semibold text-slate-700">Trạng thái</span>
-        <span
-          className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-            run.matched
-              ? 'bg-emerald-100 text-emerald-800'
-              : 'bg-amber-100 text-amber-800'
-          }`}
-        >
-          {run.matched ? 'SUCCEEDED' : 'NO MATCH'}
+      <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3">
+        <span className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+          Dữ liệu đầu ra
         </span>
-      </div>
-      {run.input && (
-        <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-3">
-          <span className="text-[11px] font-semibold text-slate-500 uppercase">Input</span>
-          <pre className="mt-1 overflow-x-auto rounded bg-slate-900 p-2.5 text-[11px] text-slate-100">
-            {JSON.stringify(run.input, null, 2)}
-          </pre>
-        </div>
-      )}
-      <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-3">
-        <span className="text-[11px] font-semibold text-slate-500 uppercase">Output</span>
-        <pre className="mt-1 overflow-x-auto rounded bg-slate-900 p-2.5 text-[11px] text-slate-100">
+        <pre className="overflow-x-auto rounded-lg bg-slate-900 p-2.5 text-[11px] leading-relaxed text-slate-100">
           {JSON.stringify(
             isClassifier
               ? { class_name: run.matched?.name ?? null }
