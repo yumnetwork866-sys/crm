@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Copy,
   GitBranch,
+  GripVertical,
   ImagePlus,
   MessageSquare,
   PanelRight,
@@ -17,6 +18,7 @@ import {
   Plus,
   RotateCcw,
   Send,
+  Settings,
   Sparkles,
   Trash2,
   UserRound,
@@ -221,6 +223,7 @@ export function AiOrchestraPanel({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [previewVersion, setPreviewVersion] = useState(0);
+  const [previewContextOpen, setPreviewContextOpen] = useState(false);
   const [run, setRun] = useState<OrchestraRun | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const learningDialog = useRef<HTMLDialogElement>(null);
@@ -372,6 +375,15 @@ export function AiOrchestraPanel({
     classifierRemoved,
   } = current;
   const inlineIds = new Set(edgeSteps.flatMap((edge) => edge.stepIds));
+  const ifTargetIds = new Set(
+    scenarios.flatMap((item) =>
+      item.actionType === 'if_else'
+        ? [item.ifElseConfig?.trueTargetId, item.ifElseConfig?.falseTargetId].filter(
+            (id): id is string => Boolean(id),
+          )
+        : [],
+    ),
+  );
   const disconnectedScenarioIds = new Set(disconnected?.scenarioIds);
   const ordered = scenarios
     .filter(({ id }) => !inlineIds.has(id))
@@ -434,7 +446,7 @@ export function AiOrchestraPanel({
           fromInput: item.fromInput,
           fromRouter: !item.fromInput || !!item.fromRouter,
           trigger:
-            inlineIds.has(item.id) || item.actionType === 'if_else'
+            inlineIds.has(item.id) || ifTargetIds.has(item.id) || item.actionType === 'if_else'
               ? undefined
               : triggerLabels[item.triggerType],
           ...(item.actionType === 'if_else'
@@ -1126,27 +1138,23 @@ export function AiOrchestraPanel({
           aria-hidden={!(inspectorOpen && panel === 'preview')}
         >
           <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2">
+            <h3
+              ref={panel === 'preview' ? inspectorHeading : undefined}
+              tabIndex={-1}
+              className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900 outline-none"
+            >
+              {previewScope === 'classifier' ? 'Preview · Classifier' : 'Preview'}
+            </h3>
             <button
               type="button"
-              className={iconButton}
-              title="Về bảng cấu hình"
-              aria-label="Về bảng cấu hình"
-              onClick={() => openNode(selectedId)}
+              className={`${iconButton} ${previewContextOpen ? 'bg-indigo-50 text-indigo-600' : ''}`}
+              aria-label="Cấu hình"
+              aria-pressed={previewContextOpen}
+              title="Cấu hình"
+              onClick={() => setPreviewContextOpen((open) => !open)}
             >
-              <ArrowLeft className="size-4" />
+              <Settings className="size-4" />
             </button>
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-700">
-                <Play className="size-4" />
-              </span>
-              <h3
-                ref={panel === 'preview' ? inspectorHeading : undefined}
-                tabIndex={-1}
-                className="truncate text-sm font-semibold text-slate-900 outline-none"
-              >
-                {previewScope === 'classifier' ? 'Preview · Classifier' : 'Preview'}
-              </h3>
-            </div>
             <button
               type="button"
               className={iconButton}
@@ -1177,6 +1185,7 @@ export function AiOrchestraPanel({
               hidden={panel !== 'preview'}
               scope={previewScope}
               resetVersion={previewVersion}
+              contextOpen={previewContextOpen}
               settings={current}
               hasIntentRules={(previewScope === 'classifier' ? routedScenarios : ordered).some(
                 (item) =>
@@ -1329,7 +1338,7 @@ export function AiOrchestraPanel({
                       <ScenarioEditor
                         key={scenario.id}
                         scenario={scenario}
-                        inline={inlineIds.has(scenario.id)}
+                        inline={inlineIds.has(scenario.id) || ifTargetIds.has(scenario.id)}
                         editable={editable}
                         onChange={(patch) =>
                           updateScenarios(
@@ -1582,6 +1591,10 @@ function ScenarioEditor({
   const [trigger, setTrigger] = useState('');
   const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [dragReplyIndex, setDragReplyIndex] = useState<number | null>(null);
+  const [dragOverReplyIndex, setDragOverReplyIndex] = useState<number | null>(null);
+  const [canDragReplyIndex, setCanDragReplyIndex] = useState<number | null>(null);
+  const [justMovedReplyIndex, setJustMovedReplyIndex] = useState<number | null>(null);
   const action = actionDetails[scenario.actionType];
   const normalized = trigger.trim().toLowerCase();
   const replyMessages: ReplyMessageItem[] = scenario.replyMessages?.length
@@ -1600,6 +1613,19 @@ function ScenarioEditor({
       replyMessages: normalizedList,
       replyTemplate: joinedText || undefined,
     });
+  }
+
+  function moveReplyMessage(fromIndex: number, toIndex: number) {
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
+    const next = [...replyMessages];
+    const [moved] = next.splice(fromIndex, 1);
+    if (!moved) return;
+    next.splice(toIndex, 0, moved);
+    updateReplyMessages(next);
+    setJustMovedReplyIndex(toIndex);
+    window.setTimeout(() => {
+      setJustMovedReplyIndex((current) => (current === toIndex ? null : current));
+    }, 320);
   }
 
   async function uploadReplyImage(index: number, file: File) {
@@ -1762,10 +1788,65 @@ function ScenarioEditor({
               {replyMessages.map((item, index) => (
                 <div
                   key={index}
-                  className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5"
+                  draggable={editable && replyMessages.length > 1 && canDragReplyIndex === index}
+                  onDragStart={(event) => {
+                    setDragReplyIndex(index);
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', String(index));
+                  }}
+                  onDragOver={(event) => {
+                    if (dragReplyIndex === null || dragReplyIndex === index) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                    if (dragOverReplyIndex !== index) setDragOverReplyIndex(index);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverReplyIndex === index) setDragOverReplyIndex(null);
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    if (dragReplyIndex !== null) moveReplyMessage(dragReplyIndex, index);
+                    setDragReplyIndex(null);
+                    setDragOverReplyIndex(null);
+                    setCanDragReplyIndex(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragReplyIndex(null);
+                    setDragOverReplyIndex(null);
+                    setCanDragReplyIndex(null);
+                  }}
+                  className={`space-y-2 rounded-xl border p-2.5 motion-safe:transition-[transform,opacity,box-shadow,border-color,background-color] motion-safe:duration-200 ease-out ${
+                    dragOverReplyIndex === index
+                      ? '-translate-y-0.5 scale-[1.01] border-indigo-400 bg-indigo-50/70 shadow-md ring-2 ring-indigo-300/70'
+                      : dragReplyIndex === index
+                        ? 'scale-[0.98] border-slate-300 bg-slate-100/70 opacity-50 shadow-none'
+                        : justMovedReplyIndex === index
+                          ? 'border-emerald-400 bg-emerald-50/50 shadow-sm ring-2 ring-emerald-200'
+                          : 'border-slate-200 bg-slate-50/70'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                    <span
+                      onMouseEnter={() => {
+                        if (editable && replyMessages.length > 1) setCanDragReplyIndex(index);
+                      }}
+                      onMouseLeave={() => {
+                        if (dragReplyIndex === null) setCanDragReplyIndex(null);
+                      }}
+                      title={
+                        editable && replyMessages.length > 1
+                          ? 'Kéo để đổi thứ tự tin nhắn'
+                          : undefined
+                      }
+                      className={`inline-flex items-center gap-1 text-[11px] font-semibold tracking-wide text-slate-500 uppercase ${
+                        editable && replyMessages.length > 1
+                          ? 'cursor-grab select-none active:cursor-grabbing'
+                          : ''
+                      }`}
+                    >
+                      {editable && replyMessages.length > 1 && (
+                        <GripVertical className="size-3.5 text-slate-400" />
+                      )}
                       Tin nhắn {index + 1}
                     </span>
                     <div className="flex items-center gap-1">
@@ -2131,6 +2212,7 @@ function OrchestraPreview({
   hidden,
   scope,
   resetVersion,
+  contextOpen,
   settings,
   hasIntentRules,
   run: _run,
@@ -2141,6 +2223,7 @@ function OrchestraPreview({
   hidden: boolean;
   scope: 'workflow' | 'classifier';
   resetVersion: number;
+  contextOpen: boolean;
   settings: OrchestraSettings;
   hasIntentRules: boolean;
   run: OrchestraRun | null;
@@ -2375,6 +2458,44 @@ function OrchestraPreview({
 
   return (
     <div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full flex-col gap-2.5'}>
+      {contextOpen && (
+        <div className="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 text-[11px]">
+          <span className="block font-semibold text-slate-600">Cấu hình</span>
+          {wabaPhones.length > 0 && (
+            <select
+              aria-label="Số WABA chạy thử"
+              className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-indigo-500"
+              value={effectiveWabaPhoneId}
+              onChange={(event) => setSelectedWabaPhoneId(event.target.value)}
+            >
+              {wabaPhones.map((phone) => (
+                <option key={phone.id} value={phone.id}>
+                  {phone.verifiedName || 'WhatsApp'} ({phone.displayPhoneNumber || phone.id})
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="grid grid-cols-2 gap-1.5">
+            <input
+              type="text"
+              aria-label="Tên khách hàng thử"
+              placeholder="user.name"
+              className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-indigo-500"
+              value={testUserName}
+              onChange={(event) => setTestUserName(event.target.value)}
+            />
+            <input
+              type="text"
+              aria-label="SĐT khách hàng thử"
+              placeholder="user.phone"
+              className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-indigo-500"
+              value={testUserPhone}
+              onChange={(event) => setTestUserPhone(event.target.value)}
+            />
+          </div>
+        </div>
+      )}
+
       {hasIntentRules && (
         <input
           aria-label="Nhãn ý định đầu vào"
@@ -2469,46 +2590,6 @@ function OrchestraPreview({
         )}
         <div ref={chatEndRef} />
       </div>
-
-      <details className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5 text-[11px]">
-        <summary className="cursor-pointer font-medium text-slate-600 select-none">
-          Ngữ cảnh chạy thử{effectiveWabaPhoneId ? ` · ${activeWabaPhone?.displayPhoneNumber || effectiveWabaPhoneId}` : ''}
-        </summary>
-        <div className="mt-2 space-y-1.5 pb-0.5">
-          {wabaPhones.length > 0 && (
-            <select
-              aria-label="Số WABA chạy thử"
-              className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-indigo-500"
-              value={effectiveWabaPhoneId}
-              onChange={(event) => setSelectedWabaPhoneId(event.target.value)}
-            >
-              {wabaPhones.map((phone) => (
-                <option key={phone.id} value={phone.id}>
-                  {phone.verifiedName || 'WhatsApp'} ({phone.displayPhoneNumber || phone.id})
-                </option>
-              ))}
-            </select>
-          )}
-          <div className="grid grid-cols-2 gap-1.5">
-            <input
-              type="text"
-              aria-label="Tên khách hàng thử"
-              placeholder="user.name"
-              className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-indigo-500"
-              value={testUserName}
-              onChange={(event) => setTestUserName(event.target.value)}
-            />
-            <input
-              type="text"
-              aria-label="SĐT khách hàng thử"
-              placeholder="user.phone"
-              className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-indigo-500"
-              value={testUserPhone}
-              onChange={(event) => setTestUserPhone(event.target.value)}
-            />
-          </div>
-        </div>
-      </details>
 
       <form
         className="flex items-end gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xs transition focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100"

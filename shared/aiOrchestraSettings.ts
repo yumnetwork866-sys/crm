@@ -272,12 +272,22 @@ export function previewOrchestraRoute(
   const classifierConnected = !classifierRemoved && !disconnected?.input;
   const byId = new Map(scenarios.map((scenario) => [scenario.id, scenario]));
   const stepIds = new Set(edgeSteps.flatMap((edge) => edge.stepIds));
+  const ifTargetIds = new Set(
+    scenarios.flatMap((item) =>
+      item.actionType === 'if_else'
+        ? [item.ifElseConfig?.trueTargetId, item.ifElseConfig?.falseTargetId].filter(
+            (id): id is string => Boolean(id),
+          )
+        : [],
+    ),
+  );
   const disconnectedIds = new Set(disconnected?.scenarioIds);
   const initialMatched = matchScenario(
     input,
     scenarios.filter(
       ({ id, fromInput, fromRouter }) =>
         !stepIds.has(id) &&
+        !ifTargetIds.has(id) &&
         !disconnectedIds.has(id) &&
         (scope === 'classifier'
           ? !classifierRemoved && (!fromInput || fromRouter)
