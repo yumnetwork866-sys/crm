@@ -1195,14 +1195,6 @@ export function AiOrchestraPanel({
               )}
               run={run}
               onRun={setRun}
-              onOpen={(id) => openNode(scenarioNodeId(id), true)}
-              onLocate={(id) => {
-                requestFocus({ id: id ? scenarioNodeId(id) : defaultNodeId });
-                if (window.matchMedia('(max-width: 1023px)').matches) {
-                  setInspectorOpen(false);
-                  workspace.current?.scrollIntoView({ block: 'start' });
-                }
-              }}
             />
           </div>
         </aside>
@@ -2208,6 +2200,28 @@ function formatPreviewTime() {
   }).format(new Date());
 }
 
+const PREVIEW_CONTEXT_STORAGE_KEY = 'yumcrm_orchestra_preview_context';
+
+function readStoredPreviewContext(): {
+  selectedWabaPhoneId: string;
+  testUserName: string;
+  testUserPhone: string;
+} {
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_CONTEXT_STORAGE_KEY);
+    if (!raw) return { selectedWabaPhoneId: '', testUserName: '', testUserPhone: '' };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      selectedWabaPhoneId:
+        typeof parsed.selectedWabaPhoneId === 'string' ? parsed.selectedWabaPhoneId : '',
+      testUserName: typeof parsed.testUserName === 'string' ? parsed.testUserName : '',
+      testUserPhone: typeof parsed.testUserPhone === 'string' ? parsed.testUserPhone : '',
+    };
+  } catch {
+    return { selectedWabaPhoneId: '', testUserName: '', testUserPhone: '' };
+  }
+}
+
 function OrchestraPreview({
   hidden,
   scope,
@@ -2217,8 +2231,6 @@ function OrchestraPreview({
   hasIntentRules,
   run: _run,
   onRun,
-  onOpen,
-  onLocate,
 }: {
   hidden: boolean;
   scope: 'workflow' | 'classifier';
@@ -2228,19 +2240,29 @@ function OrchestraPreview({
   hasIntentRules: boolean;
   run: OrchestraRun | null;
   onRun: (run: OrchestraRun | null) => void;
-  onOpen: (id: string) => void;
-  onLocate: (id?: string) => void;
 }) {
   const [message, setMessage] = useState('');
   const [intent, setIntent] = useState('');
-  const [selectedWabaPhoneId, setSelectedWabaPhoneId] = useState('');
-  const [testUserName, setTestUserName] = useState('');
-  const [testUserPhone, setTestUserPhone] = useState('');
+  const [storedContext] = useState(readStoredPreviewContext);
+  const [selectedWabaPhoneId, setSelectedWabaPhoneId] = useState(storedContext.selectedWabaPhoneId);
+  const [testUserName, setTestUserName] = useState(storedContext.testUserName);
+  const [testUserPhone, setTestUserPhone] = useState(storedContext.testUserPhone);
   const [chat, setChat] = useState<PreviewChatItem[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const isClassifier = scope === 'classifier';
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        PREVIEW_CONTEXT_STORAGE_KEY,
+        JSON.stringify({ selectedWabaPhoneId, testUserName, testUserPhone }),
+      );
+    } catch {
+      // Ignore storage quota or private browsing errors.
+    }
+  }, [selectedWabaPhoneId, testUserName, testUserPhone]);
 
   const phonesQuery = useQuery({
     queryKey: ['meta', 'business-phones', 'orchestra'],
@@ -2515,7 +2537,10 @@ function OrchestraPreview({
         {chat.map((entry) =>
           entry.role === 'customer' ? (
             <div key={entry.id} className="flex flex-col items-end gap-1">
-              <div className="max-w-[84%] rounded-2xl rounded-br-sm bg-indigo-600 px-3.5 py-2 text-xs leading-5 whitespace-pre-wrap text-white shadow-xs">
+              <div
+                style={{ color: '#ffffff' }}
+                className="max-w-[84%] rounded-2xl rounded-br-sm bg-indigo-600 px-3.5 py-2 text-xs leading-5 whitespace-pre-wrap text-white! shadow-xs"
+              >
                 {entry.messages[0]?.text}
               </div>
               <span className="px-1 text-[10px] text-slate-400 tabular-nums">{entry.time}</span>
@@ -2560,30 +2585,6 @@ function OrchestraPreview({
                 {entry.error && <p className="text-[10px] text-amber-700">Lưu ý: {entry.error}</p>}
                 <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
                   <span className="tabular-nums">{entry.time}</span>
-                  {entry.matchedName && (
-                    <>
-                      <span>·</span>
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-200/80">
-                        ✓ {entry.matchedName}
-                      </span>
-                      {entry.matchedId && (
-                        <button
-                          type="button"
-                          onClick={() => onOpen(entry.matchedId!)}
-                          className="font-medium text-indigo-600 hover:underline"
-                        >
-                          Mở node
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onLocate(isClassifier ? undefined : entry.matchedId)}
-                        className="text-slate-500 hover:text-slate-800 hover:underline"
-                      >
-                        Xem sơ đồ
-                      </button>
-                    </>
-                  )}
                 </div>
             </div>
           ),
