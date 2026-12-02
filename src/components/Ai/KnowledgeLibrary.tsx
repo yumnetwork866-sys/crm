@@ -4,6 +4,9 @@ import {
   ArrowDown,
   ArrowUp,
   BookOpen,
+  Brain,
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
   FileText,
   ListFilter,
@@ -26,6 +29,7 @@ export interface KnowledgeDocument {
   id: string;
   title: string;
   brand: string;
+  brandKey?: string;
   content: string;
   chunkSettings?: Partial<ChunkSettings>;
   enabled: boolean;
@@ -140,6 +144,7 @@ export function KnowledgeLibrary({
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<Sort>('upload');
   const [descending, setDescending] = useState(true);
+  const [autoLearnedExpanded, setAutoLearnedExpanded] = useState(false);
   const [menu, setMenu] = useState<{
     document: KnowledgeDocument;
     top: number;
@@ -231,6 +236,27 @@ export function KnowledgeLibrary({
     }
   };
   const filtered = !!search.trim() || filter !== 'all';
+  const isAutoLearned = (doc: KnowledgeDocument) =>
+    doc.brandKey === 'auto-learn' || doc.title.startsWith('[Tự học] ');
+  const manualVisible = visible.filter(({ document }) => !isAutoLearned(document));
+  const autoLearnedVisible = visible.filter(({ document }) => isAutoLearned(document));
+  const showAutoLearnedChildren = autoLearnedExpanded || Boolean(search.trim());
+  const autoWords = autoLearnedVisible.reduce((sum, item) => sum + item.words, 0);
+  const autoChunks = autoLearnedVisible.reduce((sum, item) => sum + item.document._count.chunks, 0);
+  const autoRetrievals = autoLearnedVisible.reduce(
+    (sum, item) => sum + (item.document.retrievalCount ?? 0),
+    0,
+  );
+  const autoReadyCount = autoLearnedVisible.filter(
+    ({ document }) => statusOf(document) === 'ready',
+  ).length;
+  const autoLatestDate = autoLearnedVisible.reduce<string | undefined>((latest, { document }) => {
+    if (!document.createdAt) return latest;
+    if (!latest) return document.createdAt;
+    return new Date(document.createdAt).getTime() > new Date(latest).getTime()
+      ? document.createdAt
+      : latest;
+  }, undefined);
   const header = (label: string, key: Sort) => (
     <button
       type="button"
@@ -433,126 +459,199 @@ export function KnowledgeLibrary({
                 </tr>
               </thead>
               <tbody>
-                {visible.map(({ document, words }, index) => (
-                  <tr
-                    key={document.id}
-                    onClick={(event) => {
-                      if (!(event.target as HTMLElement).closest('button, input, a'))
-                        onOpen(document);
-                    }}
-                    className="cursor-pointer border-b border-slate-100/80 text-xs text-slate-600 hover:bg-slate-50/50"
-                  >
-                    <td className="px-2 py-3 text-[11px] tabular-nums text-slate-400">
-                      {index + 1}
-                    </td>
-                    <td className="w-full min-w-48 px-2 py-3">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => onOpen(document)}
-                          title={document.title}
-                          className="max-w-sm truncate text-left text-xs font-medium text-slate-700 hover:text-indigo-600 disabled:opacity-50"
-                        >
-                          {document.title}
-                        </button>
-                      </div>
-                      {document.embeddingError && (
-                        <p
-                          title={document.embeddingError}
-                          className="mt-1 max-w-sm truncate text-[11px] text-rose-500"
-                        >
-                          {document.embeddingError}
-                        </p>
-                      )}
-                      {deleteId === document.id && canManage && (
-                        <div role="alert" className="mt-2 flex flex-wrap items-center gap-2">
-                          <span className="text-xs text-rose-600">Xóa tài liệu này?</span>
+                {(() => {
+                  const renderDocumentRow = (
+                    { document, words }: { document: KnowledgeDocument; words: number },
+                    rowNumber: string | number,
+                    nested = false,
+                  ) => (
+                    <tr
+                      key={document.id}
+                      onClick={(event) => {
+                        if (!(event.target as HTMLElement).closest('button, input, a'))
+                          onOpen(document);
+                      }}
+                      className={`cursor-pointer border-b border-slate-100/80 text-xs text-slate-600 hover:bg-slate-50/50 ${nested ? 'bg-slate-50/40' : ''}`}
+                    >
+                      <td className="px-2 py-3 text-[11px] tabular-nums text-slate-400">
+                        {rowNumber}
+                      </td>
+                      <td className={`w-full min-w-48 px-2 py-3 ${nested ? 'pl-8' : ''}`}>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => onDelete(document.id)}
-                            className="rounded bg-rose-600 px-2 py-1 text-[11px] text-white disabled:opacity-50"
+                            onClick={() => onOpen(document)}
+                            title={document.title}
+                            className="max-w-sm truncate text-left text-xs font-medium text-slate-700 hover:text-indigo-600 disabled:opacity-50"
                           >
-                            Xác nhận xóa
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={onCancelDelete}
-                            className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-500"
-                          >
-                            Hủy
+                            {document.title}
                           </button>
                         </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-3">
-                      <span
-                        title={`Tối đa ${document.chunkSettings?.maxLength ?? defaultChunkSettings.maxLength} ký tự · Chồng lấn ${document.chunkSettings?.overlap ?? defaultChunkSettings.overlap} ký tự`}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-1 py-0.5 text-[9px] font-medium text-slate-500"
+                        {document.embeddingError && (
+                          <p
+                            title={document.embeddingError}
+                            className="mt-1 max-w-sm truncate text-[11px] text-rose-500"
+                          >
+                            {document.embeddingError}
+                          </p>
+                        )}
+                        {deleteId === document.id && canManage && (
+                          <div role="alert" className="mt-2 flex flex-wrap items-center gap-2">
+                            <span className="text-xs text-rose-600">Xóa tài liệu này?</span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => onDelete(document.id)}
+                              className="rounded bg-rose-600 px-2 py-1 text-[11px] text-white disabled:opacity-50"
+                            >
+                              Xác nhận xóa
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={onCancelDelete}
+                              className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-500"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <span
+                          title={`Tối đa ${document.chunkSettings?.maxLength ?? defaultChunkSettings.maxLength} ký tự · Chồng lấn ${document.chunkSettings?.overlap ?? defaultChunkSettings.overlap} ký tự`}
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 px-1 py-0.5 text-[9px] font-medium text-slate-500"
+                        >
+                          <ListFilter className="h-2.5 w-2.5" />
+                          GENERAL
+                        </span>
+                      </td>
+                      <td
+                        title={`${words.toLocaleString('vi-VN')} từ`}
+                        className="px-3 py-3 tabular-nums"
                       >
-                        <ListFilter className="h-2.5 w-2.5" />
-                        GENERAL
-                      </span>
-                    </td>
-                    <td
-                      title={`${words.toLocaleString('vi-VN')} từ`}
-                      className="px-3 py-3 tabular-nums"
-                    >
-                      {compact.format(words).toLowerCase()}
-                    </td>
-                    <td className="px-3 py-3 tabular-nums">
-                      {compact.format(document._count.chunks).toLowerCase()}
-                    </td>
-                    <td
-                      title={(document.retrievalCount ?? 0).toLocaleString('vi-VN')}
-                      className="whitespace-nowrap px-3 py-3 tabular-nums"
-                    >
-                      {(document.retrievalCount ?? 0).toLocaleString('vi-VN')}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-3 text-[11px] tabular-nums">
-                      <time dateTime={document.createdAt}>{dateLabel(document.createdAt)}</time>
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-3">
-                      <DocumentStatus document={document} />
-                    </td>
-                    <td className="px-3 py-3">
-                      {canManage ? (
-                        <div className="flex items-center justify-end gap-3">
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={document.enabled}
-                            aria-label={`${document.enabled ? 'Tắt' : 'Bật'} tài liệu ${document.title}`}
-                            disabled={busy}
-                            onClick={() => onToggle(document)}
-                            className={`relative h-4 w-7 shrink-0 rounded transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-50 ${document.enabled ? 'bg-indigo-600' : 'bg-slate-200'}`}
+                        {compact.format(words).toLowerCase()}
+                      </td>
+                      <td className="px-3 py-3 tabular-nums">
+                        {compact.format(document._count.chunks).toLowerCase()}
+                      </td>
+                      <td
+                        title={(document.retrievalCount ?? 0).toLocaleString('vi-VN')}
+                        className="whitespace-nowrap px-3 py-3 tabular-nums"
+                      >
+                        {(document.retrievalCount ?? 0).toLocaleString('vi-VN')}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-[11px] tabular-nums">
+                        <time dateTime={document.createdAt}>{dateLabel(document.createdAt)}</time>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3">
+                        <DocumentStatus document={document} />
+                      </td>
+                      <td className="px-3 py-3">
+                        {canManage ? (
+                          <div className="flex items-center justify-end gap-3">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={document.enabled}
+                              aria-label={`${document.enabled ? 'Tắt' : 'Bật'} tài liệu ${document.title}`}
+                              disabled={busy}
+                              onClick={() => onToggle(document)}
+                              className={`relative h-4 w-7 shrink-0 rounded transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-50 ${document.enabled ? 'bg-indigo-600' : 'bg-slate-200'}`}
+                            >
+                              <span
+                                className={`absolute top-0.5 h-3 w-3 rounded-sm bg-white shadow-sm transition-all ${document.enabled ? 'left-3.5' : 'left-0.5'}`}
+                              />
+                            </button>
+                            <span aria-hidden="true" className="h-3 w-px bg-slate-200" />
+                            <button
+                              type="button"
+                              aria-haspopup="menu"
+                              aria-expanded={menu?.document.id === document.id}
+                              aria-label={`Thao tác ${document.title}`}
+                              disabled={busy}
+                              onClick={(event) => openMenu(event.currentTarget, document)}
+                              className="rounded p-1 text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-50"
+                            >
+                              <MoreHorizontal className="h-4 w-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+
+                  return (
+                    <>
+                      {manualVisible.map((entry, index) => renderDocumentRow(entry, index + 1))}
+                      {autoLearnedVisible.length > 0 && (
+                        <>
+                          <tr
+                            onClick={() => setAutoLearnedExpanded((open) => !open)}
+                            className="cursor-pointer border-b border-slate-100/80 bg-indigo-50/25 text-xs text-slate-700 hover:bg-indigo-50/45"
                           >
-                            <span
-                              className={`absolute top-0.5 h-3 w-3 rounded-sm bg-white shadow-sm transition-all ${document.enabled ? 'left-3.5' : 'left-0.5'}`}
-                            />
-                          </button>
-                          <span aria-hidden="true" className="h-3 w-px bg-slate-200" />
-                          <button
-                            type="button"
-                            aria-haspopup="menu"
-                            aria-expanded={menu?.document.id === document.id}
-                            aria-label={`Thao tác ${document.title}`}
-                            disabled={busy}
-                            onClick={(event) => openMenu(event.currentTarget, document)}
-                            className="rounded p-1 text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-50"
-                          >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-slate-300">—</span>
+                            <td className="px-2 py-3 text-[11px] tabular-nums text-slate-400">
+                              {manualVisible.length + 1}
+                            </td>
+                            <td className="w-full min-w-48 px-2 py-3">
+                              <div className="flex min-w-0 items-center gap-2">
+                                {showAutoLearnedChildren ? (
+                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                )}
+                                <Brain className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                                <span className="truncate font-semibold text-slate-800">
+                                  [Tự học] Kiến thức từ hội thoại ({autoLearnedVisible.length} mục)
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-3 py-3">
+                              <span className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-700">
+                                AUTO
+                              </span>
+                            </td>
+                            <td
+                              title={`${autoWords.toLocaleString('vi-VN')} từ`}
+                              className="px-3 py-3 tabular-nums"
+                            >
+                              {compact.format(autoWords).toLowerCase()}
+                            </td>
+                            <td className="px-3 py-3 tabular-nums">
+                              {compact.format(autoChunks).toLowerCase()}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3 tabular-nums">
+                              {autoRetrievals.toLocaleString('vi-VN')}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3 text-[11px] tabular-nums">
+                              {dateLabel(autoLatestDate)}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3 text-xs text-emerald-600">
+                              {autoReadyCount}/{autoLearnedVisible.length} sẵn sàng
+                            </td>
+                            <td className="px-3 py-3 text-right">
+                              <span className="text-[11px] font-medium text-indigo-600">
+                                {showAutoLearnedChildren ? 'Thu gọn' : 'Mở rộng'}
+                              </span>
+                            </td>
+                          </tr>
+                          {showAutoLearnedChildren &&
+                            autoLearnedVisible.map((entry, idx) =>
+                              renderDocumentRow(
+                                entry,
+                                `${manualVisible.length + 1}.${idx + 1}`,
+                                true,
+                              ),
+                            )}
+                        </>
                       )}
-                    </td>
-                  </tr>
-                ))}
+                    </>
+                  );
+                })()}
               </tbody>
             </table>
           </div>

@@ -26,7 +26,9 @@ interface Detail {
 }
 
 const button =
-  'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-40';
+  'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40';
+const iconButton =
+  'inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40';
 const date = (value?: string) => (value ? new Date(value).toLocaleString('vi-VN') : '—');
 
 export function KnowledgeDocumentDetail({
@@ -84,23 +86,26 @@ export function KnowledgeDocumentDetail({
 
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={onBack}
-            className={button}
+            className={iconButton}
+            title="Quay lại kho kiến thức"
             aria-label="Quay lại kho kiến thức"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <FileText className="h-5 w-5 shrink-0 text-indigo-500" />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+            <FileText className="h-4 w-4" />
+          </div>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-slate-900">
               {document?.title || 'Chi tiết tài liệu'}
             </h2>
-            <span className="inline-flex items-center gap-1 text-[10px] text-slate-500">
-              <ListFilter className="h-3 w-3" />
+            <span className="mt-0.5 inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+              <ListFilter className="h-2.5 w-2.5" />
               GENERAL
             </span>
           </div>
@@ -112,11 +117,12 @@ export function KnowledgeDocumentDetail({
                 <button
                   type="button"
                   disabled={busy}
+                  title="Chỉnh sửa tài liệu"
+                  aria-label="Chỉnh sửa tài liệu"
                   onClick={() => onEdit(document)}
-                  className={button}
+                  className={iconButton}
                 >
                   <Pencil className="h-3.5 w-3.5" />
-                  Chỉnh sửa tài liệu
                 </button>
                 <button
                   type="button"
@@ -130,7 +136,7 @@ export function KnowledgeDocumentDetail({
                 </button>
               </>
             )}
-            <div className="flex items-center gap-3 rounded-lg border border-slate-200 px-3 py-2">
+            <div className="flex h-8 items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3">
               <DocumentStatus document={document} />
               {canManage && (
                 <button
@@ -140,10 +146,10 @@ export function KnowledgeDocumentDetail({
                   aria-label="Sử dụng tài liệu"
                   disabled={busy}
                   onClick={() => onToggle(document)}
-                  className={`relative h-4 w-7 rounded disabled:opacity-40 ${document.enabled ? 'bg-indigo-600' : 'bg-slate-200'}`}
+                  className={`relative h-4 w-7 rounded-full transition-colors disabled:opacity-40 ${document.enabled ? 'bg-indigo-600' : 'bg-slate-200'}`}
                 >
                   <span
-                    className={`absolute top-0.5 h-3 w-3 rounded-sm bg-white ${document.enabled ? 'left-3.5' : 'left-0.5'}`}
+                    className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${document.enabled ? 'left-3.5' : 'left-0.5'}`}
                   />
                 </button>
               )}
@@ -154,17 +160,19 @@ export function KnowledgeDocumentDetail({
       <div className="grid lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 p-4 sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-semibold uppercase text-slate-700">
-              {query.data?.total ?? '…'} chunk
-            </span>
-            <label className="flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-slate-400">
-              <Search className="h-4 w-4" />
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                {query.data?.total ?? '…'} chunk
+              </span>
+            </div>
+            <label className="flex h-8 items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-slate-400 transition-colors focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100">
+              <Search className="h-3.5 w-3.5 shrink-0" />
               <input
                 aria-label="Tìm trong các chunk"
                 placeholder="Tìm kiếm chunk"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                className="w-44 bg-transparent text-xs text-slate-700 outline-none"
+                className="w-48 !border-0 !bg-transparent !p-0 text-xs text-slate-700 !shadow-none outline-none placeholder:text-slate-400"
               />
             </label>
           </div>
@@ -183,19 +191,23 @@ export function KnowledgeDocumentDetail({
             </div>
           ) : (
             <>
-              <div className="max-h-[65vh] min-h-64 space-y-1 overflow-y-auto pr-2">
+              <div className="max-h-[65vh] min-h-64 space-y-2.5 overflow-y-auto pr-1">
                 {query.data.chunks.length ? (
                   query.data.chunks.map((chunk) => (
                     <article
                       key={chunk.id}
                       onClick={() => selectChunk(chunk)}
-                      className={`group relative rounded-xl px-3 py-3 transition-colors hover:bg-slate-100/70 focus-within:bg-slate-100/70 ${canManage ? 'cursor-pointer' : ''} ${editingChunk?.id === chunk.id ? 'bg-slate-100/70' : ''}`}
+                      className={`group relative rounded-xl border border-slate-200/80 bg-white p-3.5 transition-all hover:border-indigo-200 hover:bg-indigo-50/20 focus-within:border-indigo-200 focus-within:bg-indigo-50/20 ${canManage ? 'cursor-pointer' : ''} ${editingChunk?.id === chunk.id ? 'border-indigo-300 bg-indigo-50/30 ring-1 ring-indigo-200' : ''}`}
                     >
-                      <div className="mb-1 flex min-h-4 items-center gap-2 pr-10 text-[11px] text-slate-500">
-                        <ListFilter className="h-3 w-3" />
-                        <span>Chunk-{String(chunk.ordinal + 1).padStart(2, '0')}</span>
-                        <span>·</span>
-                        <span>{chunk.content.length.toLocaleString('vi-VN')} ký tự</span>
+                      <div className="mb-1.5 flex min-h-5 items-center gap-2 pr-10 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700 transition-colors group-hover:bg-indigo-100/70 group-hover:text-indigo-700">
+                          <ListFilter className="h-3 w-3" />
+                          Chunk-{String(chunk.ordinal + 1).padStart(2, '0')}
+                        </span>
+                        <span className="text-slate-300">·</span>
+                        <span className="tabular-nums">
+                          {chunk.content.length.toLocaleString('vi-VN')} ký tự
+                        </span>
                         {canManage && (
                           <button
                             type="button"
@@ -205,15 +217,15 @@ export function KnowledgeDocumentDetail({
                               selectChunk(chunk);
                             }}
                             aria-label={`Chỉnh sửa Chunk-${chunk.ordinal + 1}`}
-                            className="absolute right-2 top-2 rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 shadow-sm hover:text-indigo-600 focus-visible:opacity-100 disabled:cursor-default disabled:opacity-40 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                            className="absolute right-2.5 top-2.5 rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 shadow-xs hover:border-indigo-200 hover:text-indigo-600 focus-visible:opacity-100 disabled:cursor-default disabled:opacity-40 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                             <span className="absolute inset-0" />
                           </button>
                         )}
                       </div>
-                      <p className="line-clamp-2 whitespace-pre-wrap break-words text-sm leading-5 text-slate-700">
-                        {chunk.content}
+                      <p className="line-clamp-3 whitespace-pre-wrap break-words text-[13px] leading-5 text-slate-600">
+                        {chunk.content.replace(/\n{2,}/g, '\n').trim()}
                       </p>
                     </article>
                   ))
@@ -227,19 +239,19 @@ export function KnowledgeDocumentDetail({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    className={button}
+                    className={iconButton}
                     disabled={page <= 1}
                     aria-label="Trang trước"
                     onClick={() => setPage(page - 1)}
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </button>
-                  <span className="text-xs tabular-nums text-slate-500">
+                  <span className="min-w-12 text-center text-xs font-medium tabular-nums text-slate-500">
                     {page} / {pages}
                   </span>
                   <button
                     type="button"
-                    className={button}
+                    className={iconButton}
                     disabled={page >= pages}
                     aria-label="Trang sau"
                     onClick={() => setPage(page + 1)}
@@ -257,7 +269,7 @@ export function KnowledgeDocumentDetail({
                         setPageSize(size);
                         setPage(1);
                       }}
-                      className={`rounded-lg px-3 py-2 text-xs ${size === pageSize ? 'bg-indigo-50 font-medium text-indigo-600' : 'text-slate-500 hover:bg-slate-50'}`}
+                      className={`h-8 rounded-lg px-2.5 text-xs transition-colors ${size === pageSize ? 'bg-indigo-50 font-semibold text-indigo-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-700'}`}
                     >
                       {size}
                     </button>
@@ -268,37 +280,47 @@ export function KnowledgeDocumentDetail({
           )}
         </div>
         {document && (
-          <aside className="space-y-7 border-t border-slate-100 p-6 lg:border-l lg:border-t-0">
+          <aside className="space-y-6 border-t border-slate-100 bg-slate-50/50 p-5 sm:p-6 lg:border-l lg:border-t-0">
             <div>
-              <h3 className="mb-4 text-xs font-semibold uppercase text-slate-700">
+              <h3 className="mb-3.5 text-xs font-semibold uppercase tracking-wide text-slate-700">
                 Thông tin tài liệu
               </h3>
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-4 text-xs text-slate-500">
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-xs text-slate-500">
                 <dt>Tên tài liệu</dt>
-                <dd className="break-words text-slate-700">{document.title}</dd>
+                <dd className="break-words text-right font-medium text-slate-700">
+                  {document.title}
+                </dd>
                 <dt>Ngày tải lên</dt>
-                <dd>{date(document.createdAt)}</dd>
+                <dd className="text-right tabular-nums text-slate-700">{date(document.createdAt)}</dd>
                 <dt>Cập nhật lần cuối</dt>
-                <dd>{date(document.updatedAt)}</dd>
+                <dd className="text-right tabular-nums text-slate-700">{date(document.updatedAt)}</dd>
                 <dt>Nguồn</dt>
-                <dd>File tải lên</dd>
+                <dd className="text-right font-medium text-slate-700">File tải lên</dd>
               </dl>
             </div>
-            <div>
-              <h3 className="mb-4 text-xs font-semibold uppercase text-slate-700">
+            <div className="border-t border-slate-200/70 pt-5">
+              <h3 className="mb-3.5 text-xs font-semibold uppercase tracking-wide text-slate-700">
                 Thông số kỹ thuật
               </h3>
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-4 text-xs text-slate-500">
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-xs text-slate-500">
                 <dt>Chunking mode</dt>
-                <dd>General</dd>
+                <dd className="text-right font-medium text-slate-700">General</dd>
                 <dt>Độ dài tối đa</dt>
-                <dd>{settings.maxLength.toLocaleString('vi-VN')} ký tự</dd>
+                <dd className="text-right tabular-nums text-slate-700">
+                  {settings.maxLength.toLocaleString('vi-VN')} ký tự
+                </dd>
                 <dt>Độ chồng lấn</dt>
-                <dd>{settings.overlap.toLocaleString('vi-VN')} ký tự</dd>
+                <dd className="text-right tabular-nums text-slate-700">
+                  {settings.overlap.toLocaleString('vi-VN')} ký tự
+                </dd>
                 <dt>Số chunk</dt>
-                <dd>{document._count.chunks.toLocaleString('vi-VN')}</dd>
+                <dd className="text-right font-medium tabular-nums text-slate-700">
+                  {document._count.chunks.toLocaleString('vi-VN')}
+                </dd>
                 <dt>Embedding model</dt>
-                <dd className="break-words">{document.embeddingModel || '—'}</dd>
+                <dd className="break-words text-right font-mono text-[11px] text-slate-700">
+                  {document.embeddingModel || '—'}
+                </dd>
               </dl>
             </div>
             {document.embeddingError && (
