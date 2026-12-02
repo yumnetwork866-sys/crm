@@ -1016,6 +1016,28 @@ body.light-mode .bg-white .lucide.text-emerald-600 {
   opacity: 1 !important;
 }
 
+.light-mode textarea.orchestra-prompt-textarea,
+.light-mode textarea.orchestra-prompt-textarea:disabled,
+textarea.orchestra-prompt-textarea {
+  background-color: transparent !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  caret-color: #0f172a !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-size: 12px !important;
+  line-height: 20px !important;
+  letter-spacing: 0 !important;
+  font-weight: 400 !important;
+  overflow-y: scroll !important;
+}
+
+.light-mode textarea.orchestra-prompt-textarea::selection,
+textarea.orchestra-prompt-textarea::selection {
+  background-color: rgba(99, 102, 241, 0.24) !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
 /* WhatsApp page uses the brighter green from the current WhatsApp UI. */
 .whatsapp-page span.whatsapp-session-expired-badge,
 .light-mode .whatsapp-page span.whatsapp-session-expired-badge {

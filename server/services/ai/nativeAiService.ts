@@ -37,6 +37,7 @@ export function buildAiSystemPrompt(
   const template = systemPromptTemplate || DEFAULT_AI_SYSTEM_PROMPT;
   const prompt = (replyLanguage ? template.replaceAll(DEFAULT_AI_LANGUAGE_INSTRUCTION, '') : template)
     .replaceAll('{{brand}}', () => brand)
+    .replaceAll('{{sys.brand}}', () => brand)
     .trim();
   const languageInstruction = replyLanguage
     ? `Output language for this test: ${replyLanguageNames[replyLanguage]}. Write the answer and all suggestions in ${replyLanguageNames[replyLanguage]}. Translate relevant facts from the conversation or source material into this language. This language requirement takes precedence over any other language instructions. Keep the JSON field names, product names and source IDs unchanged.\n\n`
@@ -219,12 +220,19 @@ export async function generateNativeAi(
         orchestraRoute?.matched?.actionType === 'prompt_override'
           ? orchestraRoute.matched.promptOverride?.trim()
           : undefined;
-      const effectiveConfig = scenarioGuidance
-        ? {
-            ...config,
-            instructions: [config.instructions, scenarioGuidance].filter(Boolean).join('\n'),
-          }
-        : config;
+      const scenarioSystemPrompt = orchestraRoute?.matched?.systemPromptTemplate?.trim();
+      const effectiveConfig =
+        scenarioGuidance || scenarioSystemPrompt
+          ? {
+              ...config,
+              ...(scenarioSystemPrompt ? { systemPromptTemplate: scenarioSystemPrompt } : {}),
+              ...(scenarioGuidance
+                ? {
+                    instructions: [config.instructions, scenarioGuidance].filter(Boolean).join('\n'),
+                  }
+                : {}),
+            }
+          : config;
       const modelRequest = {
         model: config.model,
         stream: false,

@@ -5,7 +5,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   ReactNode,
 } from 'react';
-import { Check, Focus, Hand, Maximize2, MousePointer2, Plus, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, Focus, Hand, Maximize2, MousePointer2, Plus, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
   orchestraRouterNodeId as routerId,
@@ -748,6 +748,7 @@ export function AiOrchestraCanvas({
         : edge;
       return {
         ...segment,
+        ...('ifBranch' in edge ? { ifBranch: edge.ifBranch as 'true' | 'false' } : {}),
         logicalKey: edge.key,
         insertion: {
           sourceId: edge.sourceId,
@@ -867,6 +868,22 @@ export function AiOrchestraCanvas({
             />
           )}
         </svg>
+        {ifEdges
+          .filter((edge) => edge.key !== movingInput?.key)
+          .map((edge) => (
+            <span
+              key={`label:${edge.key}`}
+              className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded bg-[#f6f7fb] px-1.5 py-0.5 text-[11px] leading-none font-medium ${
+                edge.ifBranch === 'true' ? 'text-emerald-700' : 'text-rose-700'
+              }`}
+              style={{
+                left: (edge.from.x + edge.to.x) / 2,
+                top: (edge.from.y + edge.to.y) / 2,
+              }}
+            >
+              {edge.ifBranch}
+            </span>
+          ))}
         {visibleNodes.map((node) => {
           const Icon = node.icon;
           const isEntry = node.id === entry.id;
@@ -1086,12 +1103,12 @@ export function AiOrchestraCanvas({
         </div>
       )}
 
-      {renderEdgeAdd &&
+      {(renderEdgeAdd || onConnectionChange || onIfBranchChange) &&
         edgeAddAnchors.map((anchor) => (
           <div
             key={anchor.key}
             data-orchestra-edge-hover={anchor.key}
-            className={`pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 [&>[popover]]:pointer-events-auto [&>button:focus-visible]:pointer-events-auto [&>button:focus-visible]:opacity-100 [&>button[aria-expanded=true]]:pointer-events-auto [&>button[aria-expanded=true]]:opacity-100 ${hoveredEdge === anchor.key ? '[&>button]:pointer-events-auto [&>button]:opacity-100' : '[&>button]:pointer-events-none [&>button]:opacity-0'}`}
+            className={`pointer-events-none absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 [&>[popover]]:pointer-events-auto [&>button:focus-visible]:pointer-events-auto [&>button:focus-visible]:opacity-100 [&>button[aria-expanded=true]]:pointer-events-auto [&>button[aria-expanded=true]]:opacity-100 ${hoveredEdge === anchor.key ? '[&>button]:pointer-events-auto [&>button]:opacity-100' : '[&>button]:pointer-events-none [&>button]:opacity-0'}`}
             style={{ left: anchor.x, top: anchor.y }}
             onPointerLeave={(event) => leaveEdge(event, anchor.key)}
             onPointerDown={(event) => {
@@ -1103,7 +1120,25 @@ export function AiOrchestraCanvas({
               }
             }}
           >
-            {renderEdgeAdd(anchor.label, anchor.insertion)}
+            {renderEdgeAdd && renderEdgeAdd(anchor.label, anchor.insertion)}
+            {(onConnectionChange || onIfBranchChange) && (
+              <button
+                type="button"
+                aria-label="Tháo dây nối"
+                title="Tháo dây nối"
+                onClick={() => {
+                  if ('ifBranch' in anchor && anchor.ifBranch) {
+                    onIfBranchChange?.(anchor.sourceId, anchor.ifBranch, undefined);
+                  } else {
+                    onConnectionChange?.(anchor.id, false, anchor.sourceId === entry.id);
+                  }
+                  setHoveredEdge(null);
+                }}
+                className="grid size-6 place-items-center rounded-full border border-rose-200 bg-white text-rose-600 shadow-xs transition hover:border-rose-400 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-rose-600"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
           </div>
         ))}
 

@@ -51,6 +51,7 @@ export interface ScenarioFlow {
   replyTemplate?: string;
   replyMessages?: ReplyMessageItem[];
   promptOverride?: string;
+  systemPromptTemplate?: string;
   escalateMessage?: string;
   ifElseConfig?: IfElseConfig;
   priority: number;
@@ -112,9 +113,14 @@ export function resolveOrchestraEdgeSteps(input: unknown, scenarios: ScenarioFlo
   for (const value of input) {
     if (!value || typeof value !== 'object' || !Array.isArray(value.stepIds)) continue;
     const { sourceId, targetId } = value;
-    if (sourceId !== orchestraEntryNodeId && sourceId !== orchestraRouterNodeId) continue;
     if (
-      !(sourceId === orchestraEntryNodeId && targetId === orchestraRouterNodeId) &&
+      sourceId !== orchestraEntryNodeId &&
+      sourceId !== orchestraRouterNodeId &&
+      !nodeIds.has(sourceId)
+    )
+      continue;
+    if (
+      targetId !== orchestraRouterNodeId &&
       !nodeIds.has(targetId)
     )
       continue;
@@ -186,6 +192,10 @@ export function matchScenario(
     isFirstMessage?: boolean;
     brandName?: string;
     intent?: string;
+    wabaPhoneId?: string;
+    userId?: string;
+    userName?: string;
+    userPhone?: string;
   },
   scenarios: ScenarioFlow[],
 ): ScenarioFlow | null {
@@ -195,10 +205,30 @@ export function matchScenario(
 
   const textLower = input.incomingText.trim().toLowerCase();
   const intent = input.intent?.trim().toLowerCase();
+  const variables: Record<string, string | boolean | undefined> = {
+    'user.input': input.incomingText,
+    'sys.query': input.incomingText,
+    'user.intent': input.intent ?? '',
+    'sys.intent': input.intent ?? '',
+    'user.is_first_message': Boolean(input.isFirstMessage),
+    'sys.is_first_message': Boolean(input.isFirstMessage),
+    'sys.brand': input.brandName ?? '',
+    'sys.waba_phone_id': input.wabaPhoneId ?? '',
+    'user.id': input.userId ?? '',
+    'user.name': input.userName ?? '',
+    'user.phone': input.userPhone ?? '',
+  };
+  let unmatchedIfFallback: ScenarioFlow | null = null;
 
   for (const scenario of activeScenarios) {
     if (scenario.actionType === 'if_else') {
-      return scenario;
+      const passed = evaluateIfElse(scenario.ifElseConfig, variables);
+      const nextId = passed
+        ? scenario.ifElseConfig?.trueTargetId
+        : scenario.ifElseConfig?.falseTargetId;
+      if (nextId) return scenario;
+      if (!unmatchedIfFallback) unmatchedIfFallback = scenario;
+      continue;
     } else if (scenario.triggerType === 'intent') {
       if (intent && scenario.triggers.some((trigger) => trigger.trim().toLowerCase() === intent)) {
         return scenario;
@@ -223,7 +253,10 @@ export function matchScenario(
     }
   }
 
-  return activeScenarios.find((scenario) => scenario.triggerType === 'fallback') ?? null;
+  return (
+    activeScenarios.find((scenario) => scenario.triggerType === 'fallback' && scenario.actionType !== 'if_else') ??
+    unmatchedIfFallback
+  );
 }
 
 export function evaluateIfElse(
@@ -535,6 +568,10 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
           : undefined;
         const promptOverride =
           typeof item.promptOverride === 'string' ? item.promptOverride : undefined;
+        const systemPromptTemplate =
+          typeof item.systemPromptTemplate === 'string' && item.systemPromptTemplate.trim()
+            ? item.systemPromptTemplate
+            : undefined;
         const escalateMessage =
           typeof item.escalateMessage === 'string' ? item.escalateMessage : undefined;
         const rawIfElse = item.ifElseConfig;
@@ -581,6 +618,7 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
           replyTemplate,
           ...(replyMessages && replyMessages.length ? { replyMessages } : {}),
           promptOverride,
+          ...(systemPromptTemplate ? { systemPromptTemplate } : {}),
           escalateMessage,
           ...(ifElseConfig ? { ifElseConfig } : {}),
           priority,

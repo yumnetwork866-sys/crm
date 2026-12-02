@@ -48,6 +48,10 @@ import type {
   ScenarioFlow,
   ScenarioTriggerType,
 } from '../../../shared/aiOrchestraSettings';
+import {
+  DEFAULT_AI_SYSTEM_PROMPT,
+  SYSTEM_PROMPT_MAX_LENGTH,
+} from '../../../shared/aiSystemPrompt';
 import { api, ApiError } from '../../utils/apiClient';
 import { renderFormattedMessage } from '../../utils/formatMessageText';
 import { MessageLightbox } from '../../features/messages/components/MessageLightbox';
@@ -236,6 +240,15 @@ export function AiOrchestraPanel({
     retry: false,
   });
   const availableModels = modelsQuery.data ?? [];
+
+  const aiConfigQuery = useQuery({
+    queryKey: ['ai', 'configuration', 'orchestra'],
+    queryFn: async () =>
+      await api.get<{ systemPromptTemplate?: string | null }>('/ai/configuration'),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const defaultSystemPrompt = aiConfigQuery.data?.systemPromptTemplate ?? DEFAULT_AI_SYSTEM_PROMPT;
 
   const settingsQuery = useQuery({
     queryKey: settingsKey,
@@ -575,7 +588,7 @@ export function AiOrchestraPanel({
     window.requestAnimationFrame(() => inspectorToggle.current?.focus({ preventScroll: true }));
   }
 
-  function startPlacement(option: AddableOrchestraNode, fromInput = classifierRemoved === true) {
+  function startPlacement(option: AddableOrchestraNode, fromInput = false) {
     setPlacement({ ...option, fromInput });
     setInspectorOpen(false);
     if (window.matchMedia('(max-width: 1023px)').matches) {
@@ -1330,6 +1343,7 @@ export function AiOrchestraPanel({
                       <ScenarioEditor
                         key={scenario.id}
                         scenario={scenario}
+                        defaultSystemPrompt={defaultSystemPrompt}
                         inline={inlineIds.has(scenario.id) || ifTargetIds.has(scenario.id)}
                         editable={editable}
                         onChange={(patch) =>
@@ -1384,8 +1398,6 @@ export function AiOrchestraPanel({
                     <NodeLastRunView
                       run={run}
                       isClassifier={selectedId === routerId}
-                      onPreview={() => openPreview(selectedId === routerId ? 'classifier' : 'workflow')}
-                      onOpenScenario={(id) => openNode(scenarioNodeId(id), true)}
                     />
                   </div>
                 </div>
@@ -1569,18 +1581,113 @@ const ifElseOperators: { value: IfElseOperator; label: string; needsValue: boole
   { value: 'is_not_empty', label: 'Không rỗng', needsValue: false },
 ];
 
+function PromptVariableEditor({
+  ariaLabel,
+  value,
+  rows = 5,
+  maxLength,
+  editable,
+  onChange,
+  onDropVariable,
+}: {
+  ariaLabel?: string;
+  value: string;
+  rows?: number;
+  maxLength?: number;
+  editable: boolean;
+  onChange: (next: string) => void;
+  onDropVariable: (textarea: HTMLTextAreaElement, currentValue: string, rawVariable: string) => void;
+}) {
+  const mirrorRef = useRef<HTMLDivElement>(null);
+  const parts = value.split(/(\{\{[^}]+\}\})/g);
+
+  return (
+    <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-white focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600">
+      <div
+        ref={mirrorRef}
+        aria-hidden="true"
+        style={{
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          fontSize: '12px',
+          lineHeight: '20px',
+          letterSpacing: '0px',
+          fontWeight: 400,
+        }}
+        className="pointer-events-none absolute inset-0 overflow-x-hidden overflow-y-scroll whitespace-pre-wrap break-words px-2.5 py-2 text-slate-800"
+      >
+        {parts.map((part, i) => {
+          if (/^\{\{[^}]+\}\}$/.test(part)) {
+            const inner = part.slice(2, -2).trim();
+            const tone = inner.startsWith('user.')
+              ? 'bg-emerald-100 text-emerald-800 ring-emerald-300/80'
+              : inner === 'brand' || inner.startsWith('sys.')
+                ? 'bg-indigo-100 text-indigo-800 ring-indigo-300/80'
+                : 'bg-sky-100 text-sky-800 ring-sky-300/80';
+            return (
+              <mark key={i} className={`rounded-sm ring-1 ${tone}`}>
+                <span className="opacity-0">{'{{'}</span>
+                {inner}
+                <span className="opacity-0">{'}}'}</span>
+              </mark>
+            );
+          }
+          return <span key={i}>{part}</span>;
+        })}
+        {value.endsWith('\n') ? '\n' : null}
+      </div>
+      <textarea
+        aria-label={ariaLabel}
+        rows={rows}
+        maxLength={maxLength}
+        disabled={!editable}
+        spellCheck={false}
+        value={value}
+        onScroll={(event) => {
+          if (mirrorRef.current) {
+            mirrorRef.current.scrollTop = event.currentTarget.scrollTop;
+          }
+        }}
+        onDragOver={(event) => {
+          if (!editable || !event.dataTransfer.types.includes('application/x-orchestra-var')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+        }}
+        onDrop={(event) => {
+          const raw = event.dataTransfer.getData('application/x-orchestra-var');
+          if (!editable || !raw) return;
+          event.preventDefault();
+          onDropVariable(event.currentTarget, value, raw);
+        }}
+        onChange={(event) => onChange(event.target.value)}
+        style={{
+          backgroundColor: 'transparent',
+          color: 'transparent',
+          WebkitTextFillColor: 'transparent',
+          caretColor: '#0f172a',
+        }}
+        className="orchestra-prompt-textarea relative z-10 block w-full resize-y bg-transparent px-2.5 py-2 font-mono text-xs leading-5 text-transparent caret-slate-900 outline-none selection:bg-indigo-200/45 disabled:cursor-not-allowed"
+      />
+    </div>
+  );
+}
+
 function ScenarioEditor({
   scenario,
+  defaultSystemPrompt,
   inline,
   editable,
   onChange,
 }: {
   scenario: ScenarioFlow;
+  defaultSystemPrompt: string;
   inline: boolean;
   editable: boolean;
   onChange: (patch: Partial<ScenarioFlow>) => void;
 }) {
   const [trigger, setTrigger] = useState('');
+  const [systemPromptOpen, setSystemPromptOpen] = useState(
+    Boolean(scenario.systemPromptTemplate),
+  );
   const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragReplyIndex, setDragReplyIndex] = useState<number | null>(null);
@@ -1618,6 +1725,25 @@ function ScenarioEditor({
     window.setTimeout(() => {
       setJustMovedReplyIndex((current) => (current === toIndex ? null : current));
     }, 320);
+  }
+
+  function insertVariableAtCursor(
+    textarea: HTMLTextAreaElement,
+    currentValue: string,
+    rawVariable: string,
+    applyValue: (next: string) => void,
+  ) {
+    const token = `{{${rawVariable.replace(/^\{\{\s*|\s*\}\}$/g, '').trim()}}}`;
+    if (token === '{{}}') return;
+    const start = textarea.selectionStart ?? currentValue.length;
+    const end = textarea.selectionEnd ?? currentValue.length;
+    const next = `${currentValue.slice(0, start)}${token}${currentValue.slice(end)}`;
+    applyValue(next);
+    window.requestAnimationFrame(() => {
+      textarea.focus();
+      const caret = start + token.length;
+      textarea.setSelectionRange(caret, caret);
+    });
   }
 
   async function uploadReplyImage(index: number, file: File) {
@@ -1907,6 +2033,21 @@ function ScenarioEditor({
                     rows={3}
                     placeholder="Nhập nội dung tin nhắn…"
                     value={item.text ?? ''}
+                    onDragOver={(event) => {
+                      if (!editable || !event.dataTransfer.types.includes('application/x-orchestra-var')) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'copy';
+                    }}
+                    onDrop={(event) => {
+                      const raw = event.dataTransfer.getData('application/x-orchestra-var');
+                      if (!editable || !raw) return;
+                      event.preventDefault();
+                      insertVariableAtCursor(event.currentTarget, item.text ?? '', raw, (text) =>
+                        updateReplyMessages(
+                          replyMessages.map((msg, i) => (i === index ? { ...msg, text } : msg)),
+                        ),
+                      );
+                    }}
                     onChange={(event) =>
                       updateReplyMessages(
                         replyMessages.map((msg, i) =>
@@ -1932,16 +2073,100 @@ function ScenarioEditor({
           action.field && (
             <label className={fieldLabel}>
               {action.fieldLabel}
-              <textarea
-                className={input}
-                rows={5}
-                value={scenario[action.field] ?? ''}
-                onChange={(event) => {
-                  if (action.field) onChange({ [action.field]: event.target.value });
-                }}
-              />
+              {action.field === 'promptOverride' ? (
+                <PromptVariableEditor
+                  ariaLabel={action.fieldLabel}
+                  rows={5}
+                  editable={editable}
+                  value={scenario.promptOverride ?? ''}
+                  onChange={(promptOverride) => onChange({ promptOverride })}
+                  onDropVariable={(el, cur, raw) =>
+                    insertVariableAtCursor(el, cur, raw, (promptOverride) =>
+                      onChange({ promptOverride }),
+                    )
+                  }
+                />
+              ) : (
+                <textarea
+                  className={input}
+                  rows={5}
+                  value={scenario[action.field] ?? ''}
+                  onDragOver={(event) => {
+                    if (!editable || !event.dataTransfer.types.includes('application/x-orchestra-var')) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'copy';
+                  }}
+                  onDrop={(event) => {
+                    const raw = event.dataTransfer.getData('application/x-orchestra-var');
+                    if (!editable || !raw || !action.field) return;
+                    event.preventDefault();
+                    const field = action.field;
+                    insertVariableAtCursor(event.currentTarget, scenario[field] ?? '', raw, (next) =>
+                      onChange({ [field]: next }),
+                    );
+                  }}
+                  onChange={(event) => {
+                    if (action.field) onChange({ [action.field]: event.target.value });
+                  }}
+                />
+              )}
             </label>
           )
+        )}
+        {(scenario.actionType === 'prompt_override' || scenario.actionType === 'rag_knowledge') && (
+          <div className="border-t border-slate-100 pt-3">
+            <button
+              type="button"
+              onClick={() => setSystemPromptOpen((open) => !open)}
+              className="flex w-full items-center justify-between gap-2 text-left text-[11px] font-semibold tracking-wide text-slate-600 uppercase"
+            >
+              <span className="flex items-center gap-1.5">
+                {systemPromptOpen ? (
+                  <ChevronDown className="size-3.5 text-slate-500" />
+                ) : (
+                  <ChevronRight className="size-3.5 text-slate-500" />
+                )}
+                System Prompt
+              </span>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-medium normal-case ${
+                  scenario.systemPromptTemplate !== undefined
+                    ? 'bg-indigo-50 text-indigo-700'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {scenario.systemPromptTemplate !== undefined ? 'Tùy chỉnh riêng' : 'Mặc định'}
+              </span>
+            </button>
+            {systemPromptOpen && (
+              <div className="mt-2.5 space-y-2">
+                <PromptVariableEditor
+                  ariaLabel="System Prompt của node"
+                  rows={6}
+                  maxLength={SYSTEM_PROMPT_MAX_LENGTH}
+                  editable={editable}
+                  value={scenario.systemPromptTemplate ?? defaultSystemPrompt}
+                  onChange={(systemPromptTemplate) => onChange({ systemPromptTemplate })}
+                  onDropVariable={(el, cur, raw) =>
+                    insertVariableAtCursor(el, cur, raw, (systemPromptTemplate) =>
+                      onChange({ systemPromptTemplate }),
+                    )
+                  }
+                />
+                {editable && scenario.systemPromptTemplate !== undefined && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => onChange({ systemPromptTemplate: undefined })}
+                      className="shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      Khôi phục mặc định
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         )}
       </fieldset>
     </div>
@@ -2869,13 +3094,9 @@ function NodeInputPane({ run }: { run: OrchestraRun | null }) {
 function NodeLastRunView({
   run,
   isClassifier,
-  onPreview,
-  onOpenScenario,
 }: {
   run: OrchestraRun | null;
   isClassifier: boolean;
-  onPreview: () => void;
-  onOpenScenario: (id: string) => void;
 }) {
   if (!run) return null;
 
@@ -2898,20 +3119,6 @@ function NodeLastRunView({
             2,
           )}
         </pre>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} onClick={onPreview}>
-          <Play className="size-3.5" /> Chạy thử lại
-        </button>
-        {run.matched && (
-          <button
-            type="button"
-            className={button}
-            onClick={() => onOpenScenario(run.matched!.id)}
-          >
-            Mở nhánh khớp
-          </button>
-        )}
       </div>
     </div>
   );

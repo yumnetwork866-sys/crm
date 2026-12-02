@@ -290,6 +290,70 @@ describe('aiOrchestraSettings', () => {
     expect(normalRoute.steps.map((s) => s.id)).toEqual(['check_vip']);
   });
 
+  it('continues to the next if_else node when an earlier if_else has no target for its evaluated branch', () => {
+    const settings = resolveOrchestraSettings({
+      scenarios: [
+        {
+          id: 'if_actiscar',
+          name: 'IF Actiscar',
+          enabled: true,
+          triggerType: 'keyword',
+          triggers: [],
+          actionType: 'if_else',
+          fromInput: true,
+          ifElseConfig: {
+            logicalOperator: 'and',
+            conditions: [{ variable: 'sys.waba_phone_id', operator: 'equals', value: '111' }],
+            trueTargetId: 'actiscar_reply',
+          },
+          priority: 1,
+        },
+        {
+          id: 'if_follicas',
+          name: 'IF Follicas',
+          enabled: true,
+          triggerType: 'keyword',
+          triggers: [],
+          actionType: 'if_else',
+          fromInput: true,
+          ifElseConfig: {
+            logicalOperator: 'and',
+            conditions: [{ variable: 'sys.waba_phone_id', operator: 'equals', value: '222' }],
+            trueTargetId: 'follicas_reply',
+          },
+          priority: 2,
+        },
+        {
+          id: 'actiscar_reply',
+          name: 'Actiscar Reply',
+          enabled: true,
+          triggerType: 'keyword',
+          triggers: [],
+          actionType: 'reply_template',
+          replyTemplate: 'Hi Actiscar',
+          priority: 3,
+        },
+        {
+          id: 'follicas_reply',
+          name: 'Follicas Reply',
+          enabled: true,
+          triggerType: 'keyword',
+          triggers: [],
+          actionType: 'reply_template',
+          replyTemplate: 'Hi Follicas',
+          priority: 4,
+        },
+      ],
+    });
+
+    const follicasRoute = previewOrchestraRoute(
+      { incomingText: 'Alo', wabaPhoneId: '222' },
+      settings,
+    );
+    expect(follicasRoute.matched?.id).toBe('follicas_reply');
+    expect(follicasRoute.steps.map((s) => s.id)).toEqual(['if_follicas']);
+  });
+
   it('normalizes nodeTitles for start and classifier nodes', () => {
     const resolved = resolveOrchestraSettings({
       nodeTitles: {
