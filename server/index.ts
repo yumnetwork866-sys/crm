@@ -21,6 +21,7 @@ import reportRoutes from './routes/reports';
 import catalogRoutes from './routes/catalogRoutes';
 import aiProfileRoutes from './routes/aiProfile';
 import { processRecipientById, startCampaignWorker } from './services/campaignWorker';
+import { startAutoLearningWorker } from './services/ai/autoLearningService';
 import {
   processWebhookPayload,
   syncExistingWhatsAppCustomersToCrm,
@@ -296,4 +297,5 @@ httpServer.listen(PORT, async () => {
   await ensureAdminUser();
   await syncExistingWhatsAppCustomersToCrm().catch(() => 0);
   startCampaignWorker();
+  startAutoLearningWorker();
 });

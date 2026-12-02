@@ -45,7 +45,8 @@ import {
   listAutoLearnedInsights,
   toggleAutoLearnedInsight,
   deleteAutoLearnedInsight,
-  scanAndLearnFromRecentChats,
+  getAutoLearningStatus,
+  runAutoLearningJob,
 } from '../services/ai/autoLearningService';
 import { saveAiConfiguration } from '../services/ai/aiConfigurationService';
 import { scheduleKnowledgeIndex } from '../services/ai/knowledgeIndexer';
@@ -415,7 +416,7 @@ router.post(
     try {
       const details = await loadWorkflow(String(req.params.id));
       if (!details) return res.status(404).json({ error: 'Không tìm thấy workflow.' });
-      const result = await scanAndLearnFromRecentChats(details.orchestraSettings.autoLearning);
+      const result = await runAutoLearningJob('manual', details.orchestraSettings.autoLearning);
       return res.json({ success: true, ...result });
     } catch (error) {
       return failure(res, error);
@@ -484,7 +485,41 @@ router.delete('/orchestra/insights/:id', requirePermission(Permission.AI_MANAGE)
 router.post('/orchestra/learn-now', requirePermission(Permission.AI_MANAGE), async (_req, res) => {
   try {
     const config = await getAiConfig();
-    const result = await scanAndLearnFromRecentChats(config.orchestraSettings.autoLearning);
+    const result = await runAutoLearningJob('manual', config.orchestraSettings.autoLearning);
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+router.get('/orchestra/learn-status', async (_req, res) => {
+  try {
+    return res.json(await getAutoLearningStatus());
+  } catch (error) {
+    return failure(res, error);
+  }
+});
+router.post('/orchestra/learn-backfill', requirePermission(Permission.AI_MANAGE), async (req, res) => {
+  try {
+    const rawSince = typeof req.body?.since === 'string' ? req.body.since.trim() : '';
+    const rawUntil = typeof req.body?.until === 'string' ? req.body.until.trim() : '';
+    const workflowId = typeof req.body?.workflowId === 'string' ? req.body.workflowId.trim() : '';
+    const since = new Date(rawSince.length === 10 ? `${rawSince}T00:00:00` : rawSince);
+    if (!rawSince || Number.isNaN(since.getTime())) {
+      return res.status(400).json({ error: 'Ngày bắt đầu backfill không hợp lệ.' });
+    }
+    const until = rawUntil
+      ? new Date(rawUntil.length === 10 ? `${rawUntil}T23:59:59.999` : rawUntil)
+      : undefined;
+    if (until && Number.isNaN(until.getTime())) {
+      return res.status(400).json({ error: 'Ngày kết thúc backfill không hợp lệ.' });
+    }
+    const settings = workflowId
+      ? (await loadWorkflow(workflowId))?.orchestraSettings.autoLearning
+      : (await getAiConfig()).orchestraSettings.autoLearning;
+    if (!settings) {
+      return res.status(404).json({ error: 'Không tìm thấy workflow.' });
+    }
+    const result = await runAutoLearningJob('backfill', settings, { since, until });
     return res.json({ success: true, ...result });
   } catch (error) {
     return failure(res, error);

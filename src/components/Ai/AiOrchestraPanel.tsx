@@ -84,7 +84,21 @@ interface AutoLearnedItem {
   enabled: boolean;
 }
 
+interface AutoLearningStatusItem {
+  workerRunning: boolean;
+  isScanning: boolean;
+  enabled: boolean;
+  schedule: 'realtime' | 'nightly';
+  cooldownMinutes: number;
+  lastRunAt: string | null;
+  lastRunTrigger: 'cron' | 'manual' | 'backfill' | null;
+  lastResult: { added: number; skipped: number; totalProcessed: number } | null;
+  lastError: string | null;
+  nextRunAt: string | null;
+}
+
 const insightsKey = ['ai', 'orchestra', 'insights'] as const;
+const learnStatusKey = ['ai', 'orchestra', 'learn-status'] as const;
 const entryTitle = 'User Input';
 const classifierDescription =
   'Phân loại câu hỏi theo điều kiện và độ ưu tiên của các kịch bản nối với node.';
@@ -232,6 +246,8 @@ export function AiOrchestraPanel({
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const learningDialog = useRef<HTMLDialogElement>(null);
   const learningTitle = useId();
+  const [backfillSince, setBackfillSince] = useState('2026-11-23');
+  const [backfillUntil, setBackfillUntil] = useState('');
 
   const modelsQuery = useQuery({
     queryKey: ['ai', 'models', 'orchestra'],
@@ -265,6 +281,11 @@ export function AiOrchestraPanel({
     queryFn: async () =>
       (await api.get<{ items: AutoLearnedItem[] }>('/ai/orchestra/insights')).items,
   });
+  const learnStatusQuery = useQuery({
+    queryKey: learnStatusKey,
+    queryFn: () => api.get<AutoLearningStatusItem>('/ai/orchestra/learn-status'),
+    refetchInterval: 15_000,
+  });
   const notifyError = (error: unknown, fallback: string) =>
     setToast({ message: errorMessage(error, fallback), type: 'error' });
 
@@ -286,6 +307,7 @@ export function AiOrchestraPanel({
         orchestraSettings,
       });
       void queryClient.invalidateQueries({ queryKey: orchestraWorkflowsKey, exact: true });
+      void queryClient.invalidateQueries({ queryKey: learnStatusKey, exact: true });
       setDraft(null);
       setToast({ message: 'Đã lưu workflow.', type: 'success' });
     },
@@ -296,9 +318,31 @@ export function AiOrchestraPanel({
     mutationFn: () => api.post<{ added: number }>(`${endpoint}/learn-now`),
     onSuccess: ({ added }) => {
       void queryClient.invalidateQueries({ queryKey: insightsKey });
+      void queryClient.invalidateQueries({ queryKey: learnStatusKey, exact: true });
       setToast({ message: `Đã thêm ${added} mục kiến thức từ hội thoại.`, type: 'success' });
     },
     onError: (error) => notifyError(error, 'Không thể học từ hội thoại.'),
+  });
+
+  const backfill = useMutation({
+    mutationFn: () =>
+      api.post<{ added: number; skipped: number; totalProcessed: number }>(
+        '/ai/orchestra/learn-backfill',
+        {
+          since: backfillSince,
+          ...(backfillUntil ? { until: backfillUntil } : {}),
+          workflowId,
+        },
+      ),
+    onSuccess: ({ added, skipped, totalProcessed }) => {
+      void queryClient.invalidateQueries({ queryKey: insightsKey });
+      void queryClient.invalidateQueries({ queryKey: learnStatusKey, exact: true });
+      setToast({
+        message: `Backfill xong ${totalProcessed} tin nhắn: thêm ${added} mục, bỏ qua ${skipped}.`,
+        type: 'success',
+      });
+    },
+    onError: (error) => notifyError(error, 'Không thể chạy backfill.'),
   });
 
   const changeInsight = useMutation({
@@ -1491,22 +1535,129 @@ export function AiOrchestraPanel({
               ))}
             </select>
           </label>
-        </fieldset>
-        {canManage && (
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className={primary}
-              disabled={!editable || learn.isPending || !autoLearning.enabled || learningDirty}
-              onClick={() => learn.mutate()}
-            >
-              {learn.isPending ? 'Đang quét hội thoại…' : 'Học từ chat'}
-            </button>
-            {learningDirty && editable && (
-              <span className="text-xs text-slate-600">
-                Lưu cấu hình tự học để áp dụng khi quét.
-              </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2">
+              Lịch chạy cron
+              <select
+                className="rounded-md border border-slate-200 p-1"
+                value={autoLearning.schedule}
+                onChange={(event) =>
+                  updateLearning({ schedule: event.target.value as 'realtime' | 'nightly' })
+                }
+              >
+                <option value="realtime">Định kỳ theo phút</option>
+                <option value="nightly">Hàng đêm (02:00)</option>
+              </select>
+            </label>
+            {autoLearning.schedule === 'realtime' && (
+              <label className="flex items-center gap-2">
+                Chu kỳ (phút)
+                <input
+                  type="number"
+                  min={5}
+                  max={1440}
+                  className="w-20 rounded-md border border-slate-200 p-1"
+                  value={autoLearning.cooldownMinutes}
+                  onChange={(event) =>
+                    updateLearning({
+                      cooldownMinutes: Math.max(5, Number(event.target.value) || 15),
+                    })
+                  }
+                />
+              </label>
             )}
+          </div>
+        </fieldset>
+        {learnStatusQuery.data && (
+          <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-slate-700">
+                Cronjob:{' '}
+                {learnStatusQuery.data.isScanning
+                  ? 'Đang quét…'
+                  : learnStatusQuery.data.enabled && learnStatusQuery.data.workerRunning
+                    ? 'Đang bật'
+                    : 'Đang tạm dừng'}
+              </span>
+              {learnStatusQuery.data.nextRunAt && (
+                <span>
+                  Lần tới: {new Date(learnStatusQuery.data.nextRunAt).toLocaleString('vi-VN')}
+                </span>
+              )}
+            </div>
+            {learnStatusQuery.data.lastRunAt && (
+              <p className="mt-1">
+                Lần gần nhất: {new Date(learnStatusQuery.data.lastRunAt).toLocaleString('vi-VN')} (
+                {learnStatusQuery.data.lastRunTrigger})
+                {learnStatusQuery.data.lastResult
+                  ? ` · +${learnStatusQuery.data.lastResult.added} mới, bỏ qua ${learnStatusQuery.data.lastResult.skipped}/${learnStatusQuery.data.lastResult.totalProcessed}`
+                  : ''}
+              </p>
+            )}
+            {learnStatusQuery.data.lastError && (
+              <p className="mt-1 text-rose-600">Lỗi: {learnStatusQuery.data.lastError}</p>
+            )}
+          </div>
+        )}
+        {canManage && (
+          <div className="mb-3 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className={primary}
+                disabled={
+                  !editable ||
+                  learn.isPending ||
+                  backfill.isPending ||
+                  !autoLearning.enabled ||
+                  learningDirty
+                }
+                onClick={() => learn.mutate()}
+              >
+                {learn.isPending ? 'Đang quét hội thoại…' : 'Học từ chat'}
+              </button>
+              {learningDirty && editable && (
+                <span className="text-xs text-slate-600">
+                  Lưu cấu hình tự học để áp dụng khi quét.
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
+              <span className="font-medium text-slate-700">Backfill:</span>
+              <label className="flex items-center gap-1.5 text-slate-600">
+                Từ
+                <input
+                  type="date"
+                  value={backfillSince}
+                  onChange={(event) => setBackfillSince(event.target.value)}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 text-slate-600">
+                Đến
+                <input
+                  type="date"
+                  value={backfillUntil}
+                  onChange={(event) => setBackfillUntil(event.target.value)}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700"
+                />
+              </label>
+              <button
+                type="button"
+                className="inline-flex min-h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45"
+                disabled={
+                  !editable ||
+                  backfill.isPending ||
+                  learn.isPending ||
+                  !autoLearning.enabled ||
+                  !backfillSince ||
+                  learningDirty
+                }
+                onClick={() => backfill.mutate()}
+              >
+                {backfill.isPending ? 'Đang backfill…' : 'Chạy backfill'}
+              </button>
+            </div>
           </div>
         )}
         <div className="divide-y divide-slate-200 border-t border-slate-200">

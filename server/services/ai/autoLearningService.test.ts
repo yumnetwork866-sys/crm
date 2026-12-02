@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { maskPII, matchScenario } from './autoLearningService';
-import { defaultScenarios } from '../../../shared/aiOrchestraSettings';
+import { computeNextAutoLearnRun, maskPII, matchScenario } from './autoLearningService';
+import { defaultAutoLearningSettings, defaultScenarios } from '../../../shared/aiOrchestraSettings';
 
 describe('autoLearningService', () => {
   describe('maskPII', () => {
@@ -59,6 +59,38 @@ describe('autoLearningService', () => {
         defaultScenarios,
       );
       expect(matched?.id).toBe('knowledge_fallback');
+    });
+  });
+
+  describe('computeNextAutoLearnRun', () => {
+    it('returns null when auto learning is disabled', () => {
+      expect(
+        computeNextAutoLearnRun({ ...defaultAutoLearningSettings, enabled: false }, null, 1_000_000),
+      ).toBeNull();
+    });
+
+    it('schedules realtime runs using cooldownMinutes', () => {
+      const now = 1_700_000_000_000;
+      const settings = {
+        ...defaultAutoLearningSettings,
+        enabled: true,
+        schedule: 'realtime' as const,
+        cooldownMinutes: 15,
+      };
+      expect(computeNextAutoLearnRun(settings, null, now)).toBe(now);
+      expect(computeNextAutoLearnRun(settings, now - 5 * 60_000, now)).toBe(now + 10 * 60_000);
+    });
+
+    it('schedules nightly runs at 02:00 next day after running today', () => {
+      const now = new Date(2026, 11, 2, 10, 0, 0, 0).getTime();
+      const ranAt = new Date(2026, 11, 2, 2, 5, 0, 0).getTime();
+      const settings = {
+        ...defaultAutoLearningSettings,
+        enabled: true,
+        schedule: 'nightly' as const,
+      };
+      const next = computeNextAutoLearnRun(settings, ranAt, now);
+      expect(next).toBe(new Date(2026, 11, 3, 2, 0, 0, 0).getTime());
     });
   });
 });

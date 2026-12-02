@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BookOpen,
   Bot,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -43,6 +44,7 @@ import { knowledgeFileAccept, readKnowledgeFile } from './knowledgeFile';
 import { KnowledgeLibrary, type KnowledgeDocument } from './KnowledgeLibrary';
 import { ActionToast } from '../Common/ActionToast';
 import { KnowledgeDocumentDetail } from './KnowledgeDocumentDetail';
+import { AutoLearningPanel } from './AutoLearningPanel';
 import { KnowledgeRetrievalSettings } from './KnowledgeRetrievalSettings';
 import type { RetrievalSettings } from '../../../shared/knowledgeRetrievalSettings';
 import { KnowledgeDocumentEditor, type KnowledgeDraft } from './KnowledgeDocumentEditor';
@@ -209,6 +211,7 @@ const tabs = [
   { id: 'assistant', label: 'Cấu hình', icon: Settings },
   { id: 'orchestra', label: 'Orchestra', icon: Workflow },
   { id: 'knowledge', label: 'Kho kiến thức', icon: BookOpen },
+  { id: 'learning', label: 'Tự học', icon: Brain },
   { id: 'test', label: 'Thử AI', icon: FlaskConical },
   { id: 'runs', label: 'Logs', icon: Activity },
 ] as const;
@@ -2172,6 +2175,8 @@ export const AiManagementView: React.FC = () => {
           )}
         </div>
       )}
+
+      {tab === 'learning' && <AutoLearningPanel canManage={canManage} />}
 
       {tab === 'runs' && canManage && (
         <section className={cardStyle}>
