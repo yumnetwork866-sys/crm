@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   BookOpen,
-  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -34,7 +33,6 @@ import {
   resolveOrchestraSettings,
 } from '../../../shared/aiOrchestraSettings';
 import type {
-  AutoLearningSettings,
   CanvasNodePosition,
   ClassifierConfig,
   IfElseCondition,
@@ -76,29 +74,6 @@ import {
   orchestraWorkflowsKey,
 } from './orchestraWorkflows';
 
-interface AutoLearnedItem {
-  id: string;
-  title: string;
-  content: string;
-  qualityScore: number;
-  enabled: boolean;
-}
-
-interface AutoLearningStatusItem {
-  workerRunning: boolean;
-  isScanning: boolean;
-  enabled: boolean;
-  schedule: 'realtime' | 'nightly';
-  cooldownMinutes: number;
-  lastRunAt: string | null;
-  lastRunTrigger: 'cron' | 'manual' | 'backfill' | null;
-  lastResult: { added: number; skipped: number; totalProcessed: number } | null;
-  lastError: string | null;
-  nextRunAt: string | null;
-}
-
-const insightsKey = ['ai', 'orchestra', 'insights'] as const;
-const learnStatusKey = ['ai', 'orchestra', 'learn-status'] as const;
 const entryTitle = 'User Input';
 const classifierDescription =
   'Phân loại câu hỏi theo điều kiện và độ ưu tiên của các kịch bản nối với node.';
@@ -244,10 +219,6 @@ export function AiOrchestraPanel({
   const [previewContextOpen, setPreviewContextOpen] = useState(false);
   const [run, setRun] = useState<OrchestraRun | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-  const learningDialog = useRef<HTMLDialogElement>(null);
-  const learningTitle = useId();
-  const [backfillSince, setBackfillSince] = useState('2026-11-23');
-  const [backfillUntil, setBackfillUntil] = useState('');
 
   const modelsQuery = useQuery({
     queryKey: ['ai', 'models', 'orchestra'],
@@ -276,16 +247,6 @@ export function AiOrchestraPanel({
       };
     },
   });
-  const insightsQuery = useQuery({
-    queryKey: insightsKey,
-    queryFn: async () =>
-      (await api.get<{ items: AutoLearnedItem[] }>('/ai/orchestra/insights')).items,
-  });
-  const learnStatusQuery = useQuery({
-    queryKey: learnStatusKey,
-    queryFn: () => api.get<AutoLearningStatusItem>('/ai/orchestra/learn-status'),
-    refetchInterval: 15_000,
-  });
   const notifyError = (error: unknown, fallback: string) =>
     setToast({ message: errorMessage(error, fallback), type: 'error' });
 
@@ -307,51 +268,10 @@ export function AiOrchestraPanel({
         orchestraSettings,
       });
       void queryClient.invalidateQueries({ queryKey: orchestraWorkflowsKey, exact: true });
-      void queryClient.invalidateQueries({ queryKey: learnStatusKey, exact: true });
       setDraft(null);
       setToast({ message: 'Đã lưu workflow.', type: 'success' });
     },
     onError: (error) => notifyError(error, 'Không lưu được cấu hình.'),
-  });
-
-  const learn = useMutation({
-    mutationFn: () => api.post<{ added: number }>(`${endpoint}/learn-now`),
-    onSuccess: ({ added }) => {
-      void queryClient.invalidateQueries({ queryKey: insightsKey });
-      void queryClient.invalidateQueries({ queryKey: learnStatusKey, exact: true });
-      setToast({ message: `Đã thêm ${added} mục kiến thức từ hội thoại.`, type: 'success' });
-    },
-    onError: (error) => notifyError(error, 'Không thể học từ hội thoại.'),
-  });
-
-  const backfill = useMutation({
-    mutationFn: () =>
-      api.post<{ added: number; skipped: number; totalProcessed: number }>(
-        '/ai/orchestra/learn-backfill',
-        {
-          since: backfillSince,
-          ...(backfillUntil ? { until: backfillUntil } : {}),
-          workflowId,
-        },
-      ),
-    onSuccess: ({ added, skipped, totalProcessed }) => {
-      void queryClient.invalidateQueries({ queryKey: insightsKey });
-      void queryClient.invalidateQueries({ queryKey: learnStatusKey, exact: true });
-      setToast({
-        message: `Backfill xong ${totalProcessed} tin nhắn: thêm ${added} mục, bỏ qua ${skipped}.`,
-        type: 'success',
-      });
-    },
-    onError: (error) => notifyError(error, 'Không thể chạy backfill.'),
-  });
-
-  const changeInsight = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled?: boolean }) =>
-      enabled === undefined
-        ? api.delete(`/ai/orchestra/insights/${encodeURIComponent(id)}`)
-        : api.patch(`/ai/orchestra/insights/${encodeURIComponent(id)}`, { enabled }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: insightsKey }),
-    onError: (error) => notifyError(error, 'Không thể cập nhật mục kiến thức.'),
   });
 
   useEffect(() => {
@@ -451,7 +371,6 @@ export function AiOrchestraPanel({
     );
   const routedScenarios = ordered.filter((item) => !item.fromInput || item.fromRouter);
   const routedCount = routedScenarios.length;
-  const insights = insightsQuery.data ?? [];
   const scenario = scenarios.find((item) => scenarioNodeId(item.id) === activeId);
   const defaultNodeId = classifierRemoved ? entryId : routerId;
   const selectedId = scenario || activeId === entryId ? activeId : defaultNodeId;
@@ -961,12 +880,7 @@ export function AiOrchestraPanel({
     );
   }
 
-  function updateLearning(patch: Partial<AutoLearningSettings>) {
-    setDraft({ ...current, scenarios, autoLearning: { ...autoLearning, ...patch } });
-  }
-
   const runPath = run?.path ?? [];
-  const learningDirty = settingsQuery.data.orchestraSettings.autoLearning !== autoLearning;
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-white">
@@ -1025,14 +939,6 @@ export function AiOrchestraPanel({
               <PanelRight className="size-4" />
             </button>
           )}
-          <button
-            type="button"
-            className={button}
-            onClick={() => learningDialog.current?.showModal()}
-          >
-            <Brain className="size-4 text-violet-700" />
-            Tự học{insightsQuery.data ? ` (${insights.length})` : ''}
-          </button>
           {canManage && (
             <>
               {draft && (
@@ -1478,245 +1384,6 @@ export function AiOrchestraPanel({
         <p className="mt-3 text-slate-600">
           Số ưu tiên nhỏ hơn được xét trước. Nhánh dự phòng được xét sau cùng.
         </p>
-      </dialog>
-
-      <dialog
-        ref={learningDialog}
-        aria-labelledby={learningTitle}
-        className="m-auto max-h-[85dvh] w-[min(34rem,calc(100%_-_2rem))] overflow-y-auto rounded-2xl bg-white p-4 text-sm shadow-xl backdrop:bg-slate-900/40 sm:p-5"
-      >
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
-          <h3 id={learningTitle} className="font-semibold text-slate-900">
-            Kiến thức tự học
-          </h3>
-          <button
-            type="button"
-            className={button}
-            aria-label="Đóng cửa sổ tự học"
-            onClick={() => learningDialog.current?.close()}
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-        <fieldset disabled={!editable} className="grid gap-2 py-4 text-xs text-slate-700">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={autoLearning.enabled}
-              onChange={(event) => updateLearning({ enabled: event.target.checked })}
-            />
-            Bật học từ hội thoại
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={autoLearning.piiMaskingEnabled}
-              onChange={(event) => updateLearning({ piiMaskingEnabled: event.target.checked })}
-            />
-            Che thông tin cá nhân trong kiến thức mới
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={autoLearning.autoApprove}
-              onChange={(event) => updateLearning({ autoApprove: event.target.checked })}
-            />
-            Tự động bật kiến thức mới
-          </label>
-          <label className="flex items-center gap-2">
-            Điểm chất lượng tối thiểu
-            <select
-              className="rounded-md border border-slate-200 p-1"
-              value={autoLearning.minQualityScore}
-              onChange={(event) => updateLearning({ minQualityScore: Number(event.target.value) })}
-            >
-              {Array.from({ length: 10 }, (_, index) => index + 1).map((score) => (
-                <option key={score}>{score}</option>
-              ))}
-            </select>
-          </label>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2">
-              Lịch chạy cron
-              <select
-                className="rounded-md border border-slate-200 p-1"
-                value={autoLearning.schedule}
-                onChange={(event) =>
-                  updateLearning({ schedule: event.target.value as 'realtime' | 'nightly' })
-                }
-              >
-                <option value="realtime">Định kỳ theo phút</option>
-                <option value="nightly">Hàng đêm (02:00)</option>
-              </select>
-            </label>
-            {autoLearning.schedule === 'realtime' && (
-              <label className="flex items-center gap-2">
-                Chu kỳ (phút)
-                <input
-                  type="number"
-                  min={5}
-                  max={1440}
-                  className="w-20 rounded-md border border-slate-200 p-1"
-                  value={autoLearning.cooldownMinutes}
-                  onChange={(event) =>
-                    updateLearning({
-                      cooldownMinutes: Math.max(5, Number(event.target.value) || 15),
-                    })
-                  }
-                />
-              </label>
-            )}
-          </div>
-        </fieldset>
-        {learnStatusQuery.data && (
-          <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-slate-700">
-                Cronjob:{' '}
-                {learnStatusQuery.data.isScanning
-                  ? 'Đang quét…'
-                  : learnStatusQuery.data.enabled && learnStatusQuery.data.workerRunning
-                    ? 'Đang bật'
-                    : 'Đang tạm dừng'}
-              </span>
-              {learnStatusQuery.data.nextRunAt && (
-                <span>
-                  Lần tới: {new Date(learnStatusQuery.data.nextRunAt).toLocaleString('vi-VN')}
-                </span>
-              )}
-            </div>
-            {learnStatusQuery.data.lastRunAt && (
-              <p className="mt-1">
-                Lần gần nhất: {new Date(learnStatusQuery.data.lastRunAt).toLocaleString('vi-VN')} (
-                {learnStatusQuery.data.lastRunTrigger})
-                {learnStatusQuery.data.lastResult
-                  ? ` · +${learnStatusQuery.data.lastResult.added} mới, bỏ qua ${learnStatusQuery.data.lastResult.skipped}/${learnStatusQuery.data.lastResult.totalProcessed}`
-                  : ''}
-              </p>
-            )}
-            {learnStatusQuery.data.lastError && (
-              <p className="mt-1 text-rose-600">Lỗi: {learnStatusQuery.data.lastError}</p>
-            )}
-          </div>
-        )}
-        {canManage && (
-          <div className="mb-3 space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className={primary}
-                disabled={
-                  !editable ||
-                  learn.isPending ||
-                  backfill.isPending ||
-                  !autoLearning.enabled ||
-                  learningDirty
-                }
-                onClick={() => learn.mutate()}
-              >
-                {learn.isPending ? 'Đang quét hội thoại…' : 'Học từ chat'}
-              </button>
-              {learningDirty && editable && (
-                <span className="text-xs text-slate-600">
-                  Lưu cấu hình tự học để áp dụng khi quét.
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
-              <span className="font-medium text-slate-700">Backfill:</span>
-              <label className="flex items-center gap-1.5 text-slate-600">
-                Từ
-                <input
-                  type="date"
-                  value={backfillSince}
-                  onChange={(event) => setBackfillSince(event.target.value)}
-                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700"
-                />
-              </label>
-              <label className="flex items-center gap-1.5 text-slate-600">
-                Đến
-                <input
-                  type="date"
-                  value={backfillUntil}
-                  onChange={(event) => setBackfillUntil(event.target.value)}
-                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700"
-                />
-              </label>
-              <button
-                type="button"
-                className="inline-flex min-h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45"
-                disabled={
-                  !editable ||
-                  backfill.isPending ||
-                  learn.isPending ||
-                  !autoLearning.enabled ||
-                  !backfillSince ||
-                  learningDirty
-                }
-                onClick={() => backfill.mutate()}
-              >
-                {backfill.isPending ? 'Đang backfill…' : 'Chạy backfill'}
-              </button>
-            </div>
-          </div>
-        )}
-        <div className="divide-y divide-slate-200 border-t border-slate-200">
-          {insightsQuery.isPending && (
-            <p role="status" className="py-3 text-xs text-slate-600">
-              Đang tải kiến thức…
-            </p>
-          )}
-          {insightsQuery.isError && (
-            <button
-              type="button"
-              className={`${button} mt-3`}
-              onClick={() => void insightsQuery.refetch()}
-            >
-              Tải lại kiến thức tự học
-            </button>
-          )}
-          {insightsQuery.isSuccess && !insights.length && (
-            <p className="py-3 text-xs text-slate-600">Chưa có kiến thức tự học.</p>
-          )}
-          {insights.map((item) => (
-            <article key={item.id} className="space-y-2 py-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <p className="min-w-0 flex-1 break-words text-xs font-semibold text-slate-900">
-                  {item.title}
-                </p>
-                <span className="text-xs text-slate-600">{item.qualityScore}/10</span>
-              </div>
-              <p className="whitespace-pre-wrap break-words text-xs leading-5 text-slate-600">
-                {item.content}
-              </p>
-              {canManage ? (
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    className={button}
-                    disabled={changeInsight.isPending}
-                    onClick={() => changeInsight.mutate({ id: item.id, enabled: !item.enabled })}
-                  >
-                    {item.enabled ? 'Tắt sử dụng' : 'Bật sử dụng'}
-                  </button>
-                  <button
-                    type="button"
-                    className={button}
-                    disabled={changeInsight.isPending}
-                    onClick={() => {
-                      if (window.confirm(`Xóa mục kiến thức “${item.title}”?`))
-                        changeInsight.mutate({ id: item.id });
-                    }}
-                  >
-                    <Trash2 className="size-3.5" /> Xóa
-                  </button>
-                </div>
-              ) : (
-                <p className="text-xs text-slate-500">{item.enabled ? 'Đang dùng' : 'Đã tắt'}</p>
-              )}
-            </article>
-          ))}
-        </div>
       </dialog>
     </div>
   );
