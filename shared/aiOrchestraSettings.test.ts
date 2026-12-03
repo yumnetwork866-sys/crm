@@ -21,7 +21,6 @@ describe('aiOrchestraSettings', () => {
     const resolved = resolveOrchestraSettings({
       autoLearning: {
         enabled: false,
-        minQualityScore: 9,
         cooldownMinutes: 30,
         piiMaskingEnabled: false,
         autoApprove: false,
@@ -30,7 +29,6 @@ describe('aiOrchestraSettings', () => {
     });
 
     expect(resolved.autoLearning.enabled).toBe(false);
-    expect(resolved.autoLearning.minQualityScore).toBe(9);
     expect(resolved.autoLearning.cooldownMinutes).toBe(30);
     expect(resolved.autoLearning.piiMaskingEnabled).toBe(false);
     expect(resolved.autoLearning.autoApprove).toBe(false);
@@ -41,13 +39,13 @@ describe('aiOrchestraSettings', () => {
   it('clamps invalid values to valid ranges', () => {
     const resolved = resolveOrchestraSettings({
       autoLearning: {
-        minQualityScore: 99,
         cooldownMinutes: -5,
+        turnGapMinutes: 999,
       },
     });
 
-    expect(resolved.autoLearning.minQualityScore).toBe(8);
     expect(resolved.autoLearning.cooldownMinutes).toBe(15);
+    expect(resolved.autoLearning.turnGapMinutes).toBe(5);
   });
 
   it('normalizes canvasPositions correctly', () => {

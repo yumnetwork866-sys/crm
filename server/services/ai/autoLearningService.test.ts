@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { computeNextAutoLearnRun, maskPII, matchScenario } from './autoLearningService';
+import {
+  computeNextAutoLearnRun,
+  cosineSimilarity,
+  extractTurnPairFromHistory,
+  maskPII,
+  matchScenario,
+  parseDistilledFaqJson,
+} from './autoLearningService';
 import { defaultAutoLearningSettings, defaultScenarios } from '../../../shared/aiOrchestraSettings';
 
 describe('autoLearningService', () => {
@@ -91,6 +98,73 @@ describe('autoLearningService', () => {
       };
       const next = computeNextAutoLearnRun(settings, ranAt, now);
       expect(next).toBe(new Date(2026, 11, 3, 2, 0, 0, 0).getTime());
+    });
+  });
+
+  describe('extractTurnPairFromHistory', () => {
+    const t = (min: number) => new Date(1_700_000_000_000 + min * 60_000);
+
+    it('groups consecutive customer and agent messages into one turn on the last agent message', () => {
+      const history = [
+        { id: 'c1', sender: 'customer', content: 'Chào shop', timestamp: t(0) },
+        { id: 'c2', sender: 'customer', content: 'Sản phẩm A giá bao nhiêu ạ?', timestamp: t(1) },
+        { id: 'a1', sender: 'agent', content: 'Dạ chào bạn', timestamp: t(2) },
+        { id: 'a2', sender: 'agent', content: 'Sản phẩm A hiện có giá 450k nha bạn.', timestamp: t(3) },
+      ];
+
+      expect(extractTurnPairFromHistory(history, 'a1')).toBeNull();
+      expect(extractTurnPairFromHistory(history, 'a2')).toEqual({
+        question: 'Chào shop\nSản phẩm A giá bao nhiêu ạ?',
+        answer: 'Dạ chào bạn\nSản phẩm A hiện có giá 450k nha bạn.',
+        originMessageIds: ['a1', 'a2'],
+      });
+    });
+
+    it('stops grouping across large time gaps', () => {
+      const history = [
+        { id: 'c1', sender: 'customer', content: 'Tin nhắn cũ hôm qua', timestamp: t(0) },
+        { id: 'c2', sender: 'customer', content: 'Hôm nay còn hàng không shop?', timestamp: t(20) },
+        { id: 'a1', sender: 'admin', content: 'Dạ mẫu đó bên mình còn sẵn hàng ạ.', timestamp: t(21) },
+      ];
+
+      expect(extractTurnPairFromHistory(history, 'a1')).toEqual({
+        question: 'Hôm nay còn hàng không shop?',
+        answer: 'Dạ mẫu đó bên mình còn sẵn hàng ạ.',
+        originMessageIds: ['a1'],
+      });
+    });
+  });
+
+  describe('cosineSimilarity', () => {
+    it('computes normalized cosine similarity accurately', () => {
+      expect(cosineSimilarity([1, 0], [1, 0])).toBeCloseTo(1);
+      expect(cosineSimilarity([1, 0], [0, 1])).toBeCloseTo(0);
+      expect(cosineSimilarity([1, 1], [1, 1])).toBeCloseTo(1);
+      expect(cosineSimilarity([], [])).toBe(0);
+    });
+  });
+
+  describe('parseDistilledFaqJson', () => {
+    it('parses fenced JSON into reusable FAQ pair', () => {
+      const parsed = parseDistilledFaqJson(
+        '```json\n{"reusable": true, "question": "Chính sách bảo hành?", "answer": "Bảo hành 12 tháng."}\n```',
+      );
+      expect(parsed).toEqual({
+        reusable: true,
+        question: 'Chính sách bảo hành?',
+        answer: 'Bảo hành 12 tháng.',
+      });
+    });
+
+    it('handles non-reusable turns and invalid JSON safely', () => {
+      expect(
+        parseDistilledFaqJson('{"reusable": false, "question": "", "answer": ""}'),
+      ).toEqual({
+        reusable: false,
+        question: '',
+        answer: '',
+      });
+      expect(parseDistilledFaqJson('not json')).toBeNull();
     });
   });
 });

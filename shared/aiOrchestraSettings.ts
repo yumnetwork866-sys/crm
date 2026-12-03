@@ -61,11 +61,17 @@ export interface ScenarioFlow {
 
 export interface AutoLearningSettings {
   enabled: boolean;
-  minQualityScore: number;
   cooldownMinutes: number;
   piiMaskingEnabled: boolean;
   autoApprove: boolean;
   schedule: 'realtime' | 'nightly';
+  turnGroupingEnabled: boolean;
+  turnGapMinutes: number;
+  semanticDedupEnabled: boolean;
+  semanticDedupThreshold: number;
+  semanticDedupAction: 'skip' | 'merge';
+  llmDistillEnabled: boolean;
+  scanMaxMessages: number;
 }
 
 export interface CanvasNodePosition {
@@ -392,11 +398,17 @@ export function previewOrchestraRoute(
 
 export const defaultAutoLearningSettings: AutoLearningSettings = {
   enabled: true,
-  minQualityScore: 8,
   cooldownMinutes: 15,
   piiMaskingEnabled: true,
   autoApprove: true,
   schedule: 'realtime',
+  turnGroupingEnabled: true,
+  turnGapMinutes: 5,
+  semanticDedupEnabled: true,
+  semanticDedupThreshold: 0.86,
+  semanticDedupAction: 'skip',
+  llmDistillEnabled: true,
+  scanMaxMessages: 200,
 };
 
 export const defaultScenarios: ScenarioFlow[] = [
@@ -490,12 +502,6 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
       typeof rawLearning.enabled === 'boolean'
         ? rawLearning.enabled
         : defaultAutoLearningSettings.enabled,
-    minQualityScore:
-      typeof rawLearning.minQualityScore === 'number' &&
-      rawLearning.minQualityScore >= 1 &&
-      rawLearning.minQualityScore <= 10
-        ? Math.round(rawLearning.minQualityScore)
-        : defaultAutoLearningSettings.minQualityScore,
     cooldownMinutes:
       typeof rawLearning.cooldownMinutes === 'number' &&
       rawLearning.cooldownMinutes >= 1 &&
@@ -511,6 +517,37 @@ export function resolveOrchestraSettings(input: unknown): OrchestraSettings {
         ? rawLearning.autoApprove
         : defaultAutoLearningSettings.autoApprove,
     schedule: rawLearning.schedule === 'nightly' ? 'nightly' : 'realtime',
+    turnGroupingEnabled:
+      typeof rawLearning.turnGroupingEnabled === 'boolean'
+        ? rawLearning.turnGroupingEnabled
+        : defaultAutoLearningSettings.turnGroupingEnabled,
+    turnGapMinutes:
+      typeof rawLearning.turnGapMinutes === 'number' &&
+      rawLearning.turnGapMinutes >= 1 &&
+      rawLearning.turnGapMinutes <= 60
+        ? Math.round(rawLearning.turnGapMinutes)
+        : defaultAutoLearningSettings.turnGapMinutes,
+    semanticDedupEnabled:
+      typeof rawLearning.semanticDedupEnabled === 'boolean'
+        ? rawLearning.semanticDedupEnabled
+        : defaultAutoLearningSettings.semanticDedupEnabled,
+    semanticDedupThreshold:
+      typeof rawLearning.semanticDedupThreshold === 'number' &&
+      rawLearning.semanticDedupThreshold >= 0.5 &&
+      rawLearning.semanticDedupThreshold <= 0.99
+        ? Number(rawLearning.semanticDedupThreshold.toFixed(2))
+        : defaultAutoLearningSettings.semanticDedupThreshold,
+    semanticDedupAction: rawLearning.semanticDedupAction === 'merge' ? 'merge' : 'skip',
+    llmDistillEnabled:
+      typeof rawLearning.llmDistillEnabled === 'boolean'
+        ? rawLearning.llmDistillEnabled
+        : defaultAutoLearningSettings.llmDistillEnabled,
+    scanMaxMessages:
+      typeof rawLearning.scanMaxMessages === 'number' &&
+      rawLearning.scanMaxMessages >= 20 &&
+      rawLearning.scanMaxMessages <= 1000
+        ? Math.round(rawLearning.scanMaxMessages)
+        : defaultAutoLearningSettings.scanMaxMessages,
   };
 
   let scenarios: ScenarioFlow[] = defaultScenarios;
