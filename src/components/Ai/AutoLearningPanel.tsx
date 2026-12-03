@@ -3,13 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Brain,
   Calendar,
-  Clock,
   HelpCircle,
   Play,
   RefreshCw,
   Save,
   Search,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -28,22 +26,8 @@ interface AutoLearnedItem {
   enabled: boolean;
 }
 
-interface AutoLearningStatusItem {
-  workerRunning: boolean;
-  isScanning: boolean;
-  enabled: boolean;
-  schedule: 'realtime' | 'nightly';
-  cooldownMinutes: number;
-  lastRunAt: string | null;
-  lastRunTrigger: 'cron' | 'manual' | 'backfill' | null;
-  lastResult: { added: number; skipped: number; totalProcessed: number } | null;
-  lastError: string | null;
-  nextRunAt: string | null;
-}
-
 const orchestraKey = ['ai', 'orchestra', 'default'] as const;
 const insightsKey = ['ai', 'orchestra', 'insights'] as const;
-const learnStatusKey = ['ai', 'orchestra', 'learn-status'] as const;
 
 const errorText = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback;
@@ -124,12 +108,6 @@ export function AutoLearningPanel({ canManage }: { canManage: boolean }) {
       (await api.get<{ items: AutoLearnedItem[] }>('/ai/orchestra/insights')).items,
   });
 
-  const learnStatusQuery = useQuery({
-    queryKey: learnStatusKey,
-    queryFn: () => api.get<AutoLearningStatusItem>('/ai/orchestra/learn-status'),
-    refetchInterval: 15_000,
-  });
-
   const savedSettings = orchestraQuery.data;
   const autoLearning = draft ?? savedSettings?.autoLearning;
   const isDirty = draft !== null;
@@ -148,7 +126,6 @@ export function AutoLearningPanel({ canManage }: { canManage: boolean }) {
     onSuccess: (response) => {
       queryClient.setQueryData(orchestraKey, resolveOrchestraSettings(response.orchestraSettings));
       setDraft(null);
-      void queryClient.invalidateQueries({ queryKey: learnStatusKey, exact: true });
       setToast({ message: 'Đã lưu cấu hình tự học.', type: 'success' });
     },
     onError: (error) =>
@@ -159,7 +136,6 @@ export function AutoLearningPanel({ canManage }: { canManage: boolean }) {
     mutationFn: () => api.post<{ added: number }>('/ai/orchestra/learn-now'),
     onSuccess: ({ added }) => {
       void queryClient.invalidateQueries({ queryKey: insightsKey });
-      void queryClient.invalidateQueries({ queryKey: learnStatusKey, exact: true });
       setToast({ message: `Đã thêm ${added} mục kiến thức từ hội thoại.`, type: 'success' });
     },
     onError: (error) =>
@@ -177,7 +153,6 @@ export function AutoLearningPanel({ canManage }: { canManage: boolean }) {
       ),
     onSuccess: ({ added, skipped, totalProcessed }) => {
       void queryClient.invalidateQueries({ queryKey: insightsKey });
-      void queryClient.invalidateQueries({ queryKey: learnStatusKey, exact: true });
       setToast({
         message: `Backfill xong ${totalProcessed} tin nhắn: thêm ${added} mục, bỏ qua ${skipped}.`,
         type: 'success',
@@ -211,88 +186,8 @@ export function AutoLearningPanel({ canManage }: { canManage: boolean }) {
     });
   }, [insights, filter, search]);
 
-  const status = learnStatusQuery.data;
-  const triggerLabels: Record<'cron' | 'manual' | 'backfill', string> = {
-    cron: 'Cron tự động',
-    manual: 'Chạy tay',
-    backfill: 'Backfill',
-  };
-
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-700">
-            <Clock className="h-4 w-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-medium text-slate-500">Cronjob</span>
-              {status && (
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                    status.isScanning
-                      ? 'bg-amber-50 text-amber-700'
-                      : status.enabled && status.workerRunning
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      status.isScanning
-                        ? 'bg-amber-500'
-                        : status.enabled && status.workerRunning
-                          ? 'bg-emerald-500'
-                          : 'bg-slate-400'
-                    }`}
-                  />
-                  {status.isScanning
-                    ? 'Đang quét'
-                    : status.enabled && status.workerRunning
-                      ? 'Đang bật'
-                      : 'Tạm dừng'}
-                </span>
-              )}
-            </div>
-            <p className="mt-0.5 truncate text-xs font-semibold text-slate-800">
-              {status?.nextRunAt
-                ? `Lần tới: ${new Date(status.nextRunAt).toLocaleString('vi-VN')}`
-                : 'Chưa lên lịch'}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-            <Brain className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <span className="text-[11px] font-medium text-slate-500">Kiến thức đã học</span>
-            <p className="mt-0.5 text-xs font-semibold text-slate-800">
-              {enabledCount}/{insights.length} mục đang bật
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
-            <Sparkles className="h-4 w-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <span className="text-[11px] font-medium text-slate-500">Lần quét gần nhất</span>
-            <p className="mt-0.5 truncate text-xs font-semibold text-slate-800">
-              {status?.lastRunAt
-                ? `${triggerLabels[status.lastRunTrigger ?? 'manual']} · +${status.lastResult?.added ?? 0} mới`
-                : 'Chưa có lượt chạy'}
-            </p>
-            {status?.lastError && (
-              <p className="truncate text-[11px] text-rose-600">{status.lastError}</p>
-            )}
-          </div>
-        </div>
-      </div>
-
       <div className="grid gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
         <aside className="space-y-4">
           <section className="rounded-xl border border-slate-200 bg-white p-4">
